@@ -1,68 +1,19 @@
-
 import express from "express";
 import { Redis } from "@upstash/redis";
-import {
-  TikTokLiveConnection,
-  WebcastEvent,
-} from "tiktok-live-connector";
+import { TikTokLiveConnection, WebcastEvent } from "tiktok-live-connector";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-// Environment variables
-const {
-  TIKTOK_USERNAME,
-  UPSTASH_REDIS_REST_URL,
-  UPSTASH_REDIS_REST_TOKEN,
-  RXDZ_API_KEY,
-  RXDZ_ADMIN_PASSWORD,
-  RXDZ_SESSION_SECRET,
-  RXDZ_FRONTEND_ORIGIN,
-  RXDZ_AUDIO_DIR = "/data/rxdz-audio",
-  PORT = "8080",
-} = process.env;
+export const QUEUE_KEY = "rxdz:queue";
+export const DEMO_CONFIG_KEY = "rxdz:demo:config";
+export const DJ_LIBRARY_KEY = "rxdz:dj:library";
+export const DJ_CONTROL_KEY = "rxdz:dj:control";
+export const TIKTOK_USERNAME_KEY = "rxdz:tiktok:username";
+export const EVENTS_KEY = "rxdz:events:recent";
 
-const required = [
-  ["TIKTOK_USERNAME", TIKTOK_USERNAME],
-  ["UPSTASH_REDIS_REST_URL", UPSTASH_REDIS_REST_URL],
-  ["UPSTASH_REDIS_REST_TOKEN", UPSTASH_REDIS_REST_TOKEN],
-  ["RXDZ_API_KEY", RXDZ_API_KEY],
-  ["RXDZ_ADMIN_PASSWORD", RXDZ_ADMIN_PASSWORD],
-  ["RXDZ_SESSION_SECRET", RXDZ_SESSION_SECRET],
-  ["RXDZ_FRONTEND_ORIGIN", RXDZ_FRONTEND_ORIGIN],
-];
-
-const missing = required
-  .filter(([, value]) => !value)
-  .map(([name]) => name);
-
-if (missing.length) {
-  console.error("Missing variables:", missing.join(", "));
-  process.exit(1);
-}
-
-if (RXDZ_SESSION_SECRET.length < 32) {
-  console.error("RXDZ_SESSION_SECRET must be at least 32 characters.");
-  process.exit(1);
-}
-
-// Pin the production GitHub Pages origin to avoid stale/mismatched Railway env values.
-const FRONTEND_ORIGIN = "https://ridz12806.github.io";
-const SESSION_COOKIE = "rxdz_admin_session";
-const SESSION_DURATION = 12 * 60 * 60 * 1000;
-
-const redis = new Redis({
-  url: UPSTASH_REDIS_REST_URL,
-  token: UPSTASH_REDIS_REST_TOKEN,
-});
-
-const QUEUE_KEY = "rxdz:queue";
-const DEMO_CONFIG_KEY = "rxdz:demo:config";
-const DJ_LIBRARY_KEY = "rxdz:dj:library";
-const DJ_CONTROL_KEY = "rxdz:dj:control";
-const AUDIO_DIR = path.resolve(RXDZ_AUDIO_DIR);
-
-const DEFAULT_NAMES = [
+export const DEFAULT_NAMES = [
   "Builderman", "Guest", "Bacon", "Noob",
   "Pro", "Admin", "John", "Jane",
   "Robloxian", "CoolKid", "Ninja", "Warrior",
@@ -71,322 +22,813 @@ const DEFAULT_NAMES = [
   "Explorer", "Gamer", "Pilot", "Knight",
 ];
 
-const app = express();
+const SESSION_COOKIE = "rxdz_admin_session";
+const SESSION_DURATION_MS = 12 * 60 * 60 * 1000;
+const ROBLOX_USERNAME_REGEX = /^[A-Za-z0-9_]{3,20}$/;
+const TIKTOK_HANDLE_REGEX = /^[A-Za-z0-9._]{2,32}$/;
+const MEDIA_FILE_REGEX = /^[a-f0-9-]{36}\.(mp3|wav|ogg|m4a|aac|webm|audio)$/i;
+const MAX_RECENT_EVENTS = 120;
+const DUPLICATE_COOLDOWN_MS = 60 * 1000;
+const LOGIN_WINDOW_MS = 5 * 60 * 1000;
+const LOGIN_MAX_FAILURES = 12;
 
-// CORS: allow only the configured Netlify site
-app.use((req, res, next) => {
-  const origin = req.get("Origin");
-
-  if (origin === FRONTEND_ORIGIN) {
-    res.setHeader("Access-Control-Allow-Origin", FRONTEND_ORIGIN);
-    res.setHeader("Access-Control-Allow-Credentials", "true");
-    res.setHeader(
-      "Access-Control-Allow-Headers",
-      "Content-Type, X-API-Key, X-Admin-Token"
-    );
-    res.setHeader(
-      "Access-Control-Allow-Methods",
-      "GET, POST, PUT, DELETE, OPTIONS"
-    );
-    res.setHeader("Vary", "Origin");
-  }
-
-  if (req.method === "OPTIONS") {
-    if (origin !== FRONTEND_ORIGIN) {
-      return res.sendStatus(403);
-    }
-    return res.sendStatus(204);
-  }
-
-  next();
-});
-
-app.use(express.json({ limit: "20kb" }));
-
-app.get("/health", (_req, res) => {
-  res.json({ ok: true });
-});
-
-// Session helpers
-function signSession(expiry) {
-  return crypto
-    .createHmac("sha256", RXDZ_SESSION_SECRET)
-    .update(String(expiry))
-    .digest("hex");
+export function parseJoinCommand(comment) {
+  const trimmed = String(comment ?? "").trim();
+  if (!trimmed) return null;
+  const rxPrefixed = trimmed.match(/^\/rx\s+([A-Za-z0-9_]{3,20})$/i);
+  if (rxPrefixed) return rxPrefixed[1];
+  const bareMatch = trimmed.match(ROBLOX_USERNAME_REGEX);
+  return bareMatch ? bareMatch[0] : null;
 }
 
-function safeEqual(a, b) {
-  const first = Buffer.from(String(a));
-  const second = Buffer.from(String(b));
+export function normalizeTikTokUsername(raw) {
+  return String(raw ?? "")
+    .trim()
+    .replace(/^https?:\/\/(www\.)?tiktok\.com\//i, "")
+    .replace(/^@/, "")
+    .split("/")[0]
+    .split("?")[0]
+    .trim();
+}
 
-  return first.length === second.length &&
-    crypto.timingSafeEqual(first, second);
+export function safeEqual(a, b) {
+  const first = Buffer.from(String(a ?? ""), "utf8");
+  const second = Buffer.from(String(b ?? ""), "utf8");
+  if (first.length !== second.length) return false;
+  return crypto.timingSafeEqual(first, second);
+}
+
+export function cleanDJItem(x) {
+  const startSeconds = Math.max(0, Math.min(3600, Number(x?.startSeconds) || 0));
+  const rawEnd = Math.max(0, Math.min(3600, Number(x?.endSeconds) || 0));
+  const endSeconds = rawEnd > 0 && rawEnd <= startSeconds ? 0 : rawEnd;
+  return {
+    id: String(x?.id || crypto.randomUUID()).slice(0, 64),
+    name: String(x?.name || "").trim().slice(0, 80),
+    animationId: String(x?.animationId || "").replace(/[^0-9]/g, "").slice(0, 24),
+    audioName: String(x?.audioName || "").trim().slice(0, 120),
+    audioFile: String(x?.audioFile || "").replace(/[^a-zA-Z0-9._-]/g, ""),
+    audioUrl: String(x?.audioUrl || "").trim().slice(0, 1000),
+    startSeconds,
+    endSeconds,
+    updatedAt: new Date().toISOString(),
+  };
 }
 
 function getCookie(req, name) {
   const cookies = String(req.headers.cookie || "")
     .split(";")
     .map((part) => part.trim());
-
-  const entry = cookies.find((part) =>
-    part.startsWith(`${name}=`)
-  );
-
+  const entry = cookies.find((part) => part.startsWith(`${name}=`));
   return entry ? decodeURIComponent(entry.slice(name.length + 1)) : null;
 }
 
-function isAuthenticated(req) {
-  // Prefer an explicit bearer-style header for browsers that block
-  // cross-site cookies; retain cookie support for existing clients.
-  const headerToken = req.get("X-Admin-Token");
-  const token = headerToken || getCookie(req, SESSION_COOKIE);
-  if (!token) return false;
+export function createRxdzApp(options) {
+  const {
+    redis,
+    tiktokUsername: initialTikTokUsername,
+    rxdzApiKey,
+    rxdzAdminPassword,
+    rxdzSessionSecret,
+    frontendOrigin = "https://ridz12806.github.io",
+    audioDir = "/data/rxdz-audio",
+    tiktokFactory = (username) =>
+      new TikTokLiveConnection(username, {
+        processInitialData: false,
+        enableExtendedGiftInfo: false,
+      }),
+    autoConnectTikTok = false,
+  } = options;
 
-  const [expiryText, signature] = token.split(".");
-  const expiry = Number(expiryText);
-
-  if (!Number.isFinite(expiry) || expiry < Date.now()) {
-    return false;
+  if (!redis) throw new Error("redis_required");
+  if (!rxdzApiKey) throw new Error("rxdz_api_key_required");
+  if (!rxdzAdminPassword) throw new Error("rxdz_admin_password_required");
+  if (!rxdzSessionSecret || rxdzSessionSecret.length < 32) {
+    throw new Error("rxdz_session_secret_min_32");
   }
 
-  return safeEqual(signature || "", signSession(expiry));
-}
+  const allowedOrigins = new Set(
+    String(frontendOrigin || "")
+      .split(",")
+      .map((s) => s.trim().replace(/\/+$/, ""))
+      .filter(Boolean)
+  );
+  allowedOrigins.add("https://ridz12806.github.io");
 
-function requireFrontend(req, res, next) {
-  if (req.get("Origin") !== FRONTEND_ORIGIN) {
-    return res.status(403).json({ error: "origin_not_allowed" });
-  }
-  next();
-}
+  const AUDIO_DIR = path.resolve(audioDir);
+  const app = express();
+  app.set("trust proxy", 1);
 
-function requireAdmin(req, res, next) {
-  if (!isAuthenticated(req)) {
-    return res.status(401).json({ error: "login_required" });
-  }
-  next();
-}
+  const recentEventsMemory = [];
+  const recentQueueSignatures = new Map();
+  const loginFailuresByIp = new Map();
 
-function requireRobloxKey(req, res, next) {
-  if (req.get("X-API-Key") !== RXDZ_API_KEY) {
-    return res.status(401).json({ error: "unauthorized" });
-  }
-  next();
-}
-
-function defaultDemoConfig() {
-  return {
-    enabled: false,
-    names: DEFAULT_NAMES,
-    updatedAt: new Date().toISOString(),
+  const tiktokRuntime = {
+    username: normalizeTikTokUsername(initialTikTokUsername),
+    state: "disconnected", // connecting | connected | offline | disconnected | error
+    roomId: "",
+    viewerCount: null,
+    lastConnectedAt: null,
+    lastDisconnectedAt: null,
+    lastEventAt: null,
+    lastError: "",
+    reconnectAttempts: 0,
+    commentsReceived: 0,
+    requestsQueued: 0,
+    duplicatesIgnored: 0,
+    malformedIgnored: 0,
+    autoReconnectEnabled: true,
   };
-}
 
-async function getDemoConfig() {
-  const stored = await redis.get(DEMO_CONFIG_KEY);
+  let activeConnection = null;
+  let loopStopping = false;
+  let loopWakeResolve = null;
+  let connectInFlight = false;
 
-  if (!stored) return defaultDemoConfig();
+  function signSession(expiry) {
+    return crypto
+      .createHmac("sha256", rxdzSessionSecret)
+      .update(String(expiry))
+      .digest("hex");
+  }
 
-  return typeof stored === "string"
-    ? JSON.parse(stored)
-    : stored;
-}
+  function isAuthenticated(req) {
+    const authHeader = String(req.get("Authorization") || "");
+    const bearerToken = authHeader.toLowerCase().startsWith("bearer ")
+      ? authHeader.slice(7).trim()
+      : "";
+    const headerToken = req.get("X-Admin-Token") || bearerToken;
+    const token = headerToken || getCookie(req, SESSION_COOKIE);
+    if (!token) return false;
 
+    const [expiryText, signature] = token.split(".");
+    const expiry = Number(expiryText);
+    if (!Number.isFinite(expiry) || expiry < Date.now()) {
+      return false;
+    }
+    return safeEqual(signature || "", signSession(expiry));
+  }
 
-// RXDZ DJ library and audio storage (requires a Railway Volume mounted at /data).
-async function ensureAudioDir() { await fs.mkdir(AUDIO_DIR, { recursive: true }); }
-async function getDJLibrary() {
-  const stored = await redis.get(DJ_LIBRARY_KEY);
-  return stored ? (typeof stored === "string" ? JSON.parse(stored) : stored) : [];
-}
-async function saveDJLibrary(items) { await redis.set(DJ_LIBRARY_KEY, JSON.stringify(items)); }
-async function getDJControl() {
-  const stored = await redis.get(DJ_CONTROL_KEY);
-  return stored ? (typeof stored === "string" ? JSON.parse(stored) : stored) : { playing: false, activeId: null };
-}
-function cleanDJItem(x) {
-  return {
-    id: String(x.id || crypto.randomUUID()),
-    name: String(x.name || "").trim().slice(0, 80),
-    animationId: String(x.animationId || "").replace(/[^0-9]/g, "").slice(0, 24),
-    audioName: String(x.audioName || "").trim().slice(0, 120),
-    audioFile: String(x.audioFile || "").replace(/[^a-zA-Z0-9._-]/g, ""),
-    audioUrl: String(x.audioUrl || "").trim().slice(0, 1000),
-    startSeconds: Math.max(0, Math.min(3600, Number(x.startSeconds) || 0)),
-    endSeconds: Math.max(0, Math.min(3600, Number(x.endSeconds) || 0)),
-    updatedAt: new Date().toISOString()
-  };
-}
-app.get("/api/admin/dj", requireFrontend, requireAdmin, async (_req, res) => {
-  try { res.json({ items: await getDJLibrary(), control: await getDJControl() }); }
-  catch (e) { console.error("DJ read failed:", e); res.status(500).json({ error: "dj_read_failed" }); }
-});
-app.put("/api/admin/dj", requireFrontend, requireAdmin, async (req, res) => {
-  try {
-    if (!Array.isArray(req.body?.items) || req.body.items.length > 300) return res.status(400).json({ error: "invalid_dj_library" });
-    const items = req.body.items.map(cleanDJItem);
-    if (items.some(x => !x.name || !x.animationId || (!x.audioFile && !/^https:\/\//i.test(x.audioUrl)))) return res.status(400).json({ error: "each_dance_needs_name_animation_and_audio" });
-    await saveDJLibrary(items);
-    res.json({ ok: true, items });
-  } catch (e) { console.error("DJ save failed:", e); res.status(500).json({ error: "dj_save_failed" }); }
-});
-app.post("/api/admin/dj/upload", requireFrontend, requireAdmin, express.raw({ type: () => true, limit: "25mb" }), async (req, res) => {
-  try {
-    const mime = String(req.get("Content-Type") || "").toLowerCase().split(";")[0].trim();
-    if (!mime.startsWith("audio/") && !["application/ogg", "video/mp4"].includes(mime)) return res.status(415).json({ error: "audio_file_required" });
-    if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: "empty_audio_file" });
-    await ensureAudioDir();
-    const extByMime = { "audio/mpeg": ".mp3", "audio/mp3": ".mp3", "audio/wav": ".wav", "audio/x-wav": ".wav", "audio/ogg": ".ogg", "application/ogg": ".ogg", "audio/mp4": ".m4a", "video/mp4": ".m4a", "audio/aac": ".aac", "audio/webm": ".webm" };
-    const filename = crypto.randomUUID() + (extByMime[mime] || ".audio");
-    await fs.writeFile(path.join(AUDIO_DIR, filename), req.body, { flag: "wx" });
-    res.json({ ok: true, filename, url: "/media/" + filename, size: req.body.length });
-  } catch (e) { console.error("Audio upload failed:", e); res.status(e.status === 413 ? 413 : 500).json({ error: e.status === 413 ? "audio_too_large_25mb_max" : "audio_upload_failed" }); }
-});
-app.delete("/api/admin/dj/audio/:filename", requireFrontend, requireAdmin, async (req, res) => {
-  try {
-    const filename = path.basename(req.params.filename);
-    await fs.unlink(path.join(AUDIO_DIR, filename)).catch(e => { if (e.code !== "ENOENT") throw e; });
-    res.json({ ok: true });
-  } catch (e) { res.status(500).json({ error: "audio_delete_failed" }); }
-});
-app.put("/api/admin/dj/control", requireFrontend, requireAdmin, async (req, res) => {
-  const { playing, activeId, action } = req.body || {};
-  if (typeof playing !== "boolean" || (activeId !== null && typeof activeId !== "string")) return res.status(400).json({ error: "invalid_dj_control" });
-  const state = { playing, activeId: activeId || null, action: String(action || (playing ? "play" : "stop")).slice(0, 16), commandId: crypto.randomUUID(), updatedAt: new Date().toISOString(), startAt: Date.now() + 1800 };
-  await redis.set(DJ_CONTROL_KEY, JSON.stringify(state));
-  res.json({ ok: true, control: state });
-});
-app.get("/api/roblox/dj-control", requireRobloxKey, async (_req, res) => {
-  try {
-    const [control, items] = await Promise.all([getDJControl(), getDJLibrary()]);
-    res.json({ ...control, dance: items.find(x => x.id === control.activeId) || null });
-  } catch (e) { res.status(500).json({ error: "dj_control_read_failed" }); }
-});
-app.get("/media/:filename", async (req, res) => {
-  const filename = path.basename(req.params.filename);
-  if (!/^[a-f0-9-]{36}\.(mp3|wav|ogg|m4a|aac|webm|audio)$/i.test(filename)) return res.sendStatus(404);
-  try {
-    const file = path.join(AUDIO_DIR, filename);
-    await fs.access(file);
-    res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-    res.sendFile(file);
-  } catch { res.sendStatus(404); }
-});
+  function resolveOriginAllowed(req) {
+    const origin = req.get("Origin");
+    if (origin) {
+      return allowedOrigins.has(origin.replace(/\/+$/, ""));
+    }
+    // Reject cross-site browser requests that omit Origin (e.g. strict referrer/privacy strips)
+    const secFetchSite = String(req.get("Sec-Fetch-Site") || "").toLowerCase();
+    if (secFetchSite === "cross-site") {
+      return false;
+    }
+    // Native mobile clients (Rixo111 Android) do not send a browser Origin header.
+    const clientHeader = String(req.get("X-Rixo-Client") || "").toLowerCase();
+    const hasNativeMarker =
+      clientHeader === "android" ||
+      Boolean(req.get("X-Admin-Token")) ||
+      Boolean(req.get("Authorization"));
+    return hasNativeMarker;
+  }
 
-// Admin login
-app.post(
-  "/api/admin/login",
-  requireFrontend,
-  async (req, res) => {
+  function requireFrontend(req, res, next) {
+    if (!resolveOriginAllowed(req)) {
+      return res.status(403).json({ error: "origin_not_allowed" });
+    }
+    next();
+  }
+
+  function requireAdmin(req, res, next) {
+    if (!isAuthenticated(req)) {
+      return res.status(401).json({ error: "login_required" });
+    }
+    next();
+  }
+
+  function requireRobloxKey(req, res, next) {
+    const supplied = String(req.get("X-API-Key") || "");
+    if (!safeEqual(supplied, rxdzApiKey)) {
+      return res.status(401).json({ error: "unauthorized" });
+    }
+    next();
+  }
+
+  function resolveAudioPath(filenameParam) {
+    const clean = path.basename(String(filenameParam || ""));
+    if (!MEDIA_FILE_REGEX.test(clean)) return null;
+    const resolved = path.resolve(AUDIO_DIR, clean);
+    if (!resolved.startsWith(AUDIO_DIR + path.sep)) return null;
+    return { clean, resolved };
+  }
+
+  async function ensureAudioDir() {
+    await fs.mkdir(AUDIO_DIR, { recursive: true });
+  }
+
+  function defaultDemoConfig() {
+    return {
+      enabled: false,
+      names: DEFAULT_NAMES,
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  async function getDemoConfig() {
+    const stored = await redis.get(DEMO_CONFIG_KEY);
+    if (!stored) return defaultDemoConfig();
+    return typeof stored === "string" ? JSON.parse(stored) : stored;
+  }
+
+  async function getDJLibrary() {
+    const stored = await redis.get(DJ_LIBRARY_KEY);
+    return stored ? (typeof stored === "string" ? JSON.parse(stored) : stored) : [];
+  }
+
+  async function saveDJLibrary(items) {
+    await redis.set(DJ_LIBRARY_KEY, JSON.stringify(items));
+  }
+
+  async function getDJControl() {
+    const stored = await redis.get(DJ_CONTROL_KEY);
+    return stored
+      ? (typeof stored === "string" ? JSON.parse(stored) : stored)
+      : { playing: false, activeId: null };
+  }
+
+  async function getQueueSnapshot(limit = 50) {
+    const rawItems = await redis.lrange(QUEUE_KEY, 0, Math.max(0, limit - 1));
+    return (Array.isArray(rawItems) ? rawItems : []).map((item) =>
+      typeof item === "string" ? JSON.parse(item) : item
+    );
+  }
+
+  async function recordRecentEvent(event) {
+    recentEventsMemory.unshift(event);
+    if (recentEventsMemory.length > MAX_RECENT_EVENTS) {
+      recentEventsMemory.length = MAX_RECENT_EVENTS;
+    }
+    try {
+      await redis.lpush(EVENTS_KEY, JSON.stringify(event));
+      if (typeof redis.ltrim === "function") {
+        await redis.ltrim(EVENTS_KEY, 0, MAX_RECENT_EVENTS - 1);
+      }
+    } catch (err) {
+      console.warn("Could not persist event to Redis:", err?.message || err);
+    }
+  }
+
+  async function processIncomingTikTokChat({ comment, tiktokName, avatarUrl = "" }) {
+    const cleanComment = String(comment ?? "").trim().slice(0, 300);
+    const cleanTikTok = String(tiktokName || "TikTokUser").trim().slice(0, 40) || "TikTokUser";
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+
+    tiktokRuntime.commentsReceived += 1;
+    tiktokRuntime.lastEventAt = nowIso;
+
+    const robloxName = parseJoinCommand(cleanComment);
+    let status = "chat";
+    let queuedEntry = null;
+
+    if (!robloxName) {
+      if (cleanComment.toLowerCase().startsWith("/rx")) {
+        status = "malformed";
+        tiktokRuntime.malformedIgnored += 1;
+      }
+    } else {
+      const signature = `${cleanTikTok.toLowerCase()}::${robloxName.toLowerCase()}`;
+      const lastSeen = recentQueueSignatures.get(signature) || 0;
+      if (nowMs - lastSeen < DUPLICATE_COOLDOWN_MS) {
+        status = "duplicate";
+        tiktokRuntime.duplicatesIgnored += 1;
+      } else {
+        recentQueueSignatures.set(signature, nowMs);
+        if (recentQueueSignatures.size > 500) {
+          const cutoff = nowMs - DUPLICATE_COOLDOWN_MS;
+          for (const [k, ts] of recentQueueSignatures.entries()) {
+            if (ts < cutoff) recentQueueSignatures.delete(k);
+          }
+        }
+        queuedEntry = {
+          tiktok: cleanTikTok,
+          roblox: robloxName,
+          receivedAt: nowIso,
+        };
+        await redis.lpush(QUEUE_KEY, JSON.stringify(queuedEntry));
+        tiktokRuntime.requestsQueued += 1;
+        status = "queued";
+      }
+    }
+
+    const eventRecord = {
+      id: crypto.randomUUID(),
+      tiktok: cleanTikTok,
+      comment: cleanComment,
+      roblox: robloxName,
+      status,
+      avatarUrl: String(avatarUrl || "").slice(0, 500),
+      receivedAt: nowIso,
+    };
+    await recordRecentEvent(eventRecord);
+    return { status, queuedEntry, event: eventRecord };
+  }
+
+  function wakeReconnectLoop() {
+    if (loopWakeResolve) {
+      const r = loopWakeResolve;
+      loopWakeResolve = null;
+      r();
+    }
+  }
+
+  async function disconnectCurrentTikTok() {
+    const conn = activeConnection;
+    activeConnection = null;
+    if (conn) {
+      try {
+        await conn.disconnect();
+      } catch {
+        // ignore disconnect errors on cleanup
+      }
+    }
+  }
+
+  function bindTikTokListeners(conn, username) {
+    conn.on(WebcastEvent.CHAT, async (data) => {
+      try {
+        const comment = String(data.content ?? data.comment ?? "").trim();
+        const tiktokName =
+          data.user?.displayId ||
+          data.user?.uniqueId ||
+          data.user?.nickname ||
+          "TikTokUser";
+        const avatarUrl = data.user?.profilePictureUrl || "";
+        await processIncomingTikTokChat({ comment, tiktokName, avatarUrl });
+      } catch (error) {
+        console.error("Could not process TikTok comment:", error);
+      }
+    });
+
+    if (WebcastEvent?.ROOM_USER) {
+      conn.on(WebcastEvent.ROOM_USER, (data) => {
+        const count = Number(data?.viewerCount);
+        if (Number.isFinite(count) && count >= 0) {
+          tiktokRuntime.viewerCount = count;
+        }
+      });
+    }
+
+    conn.on("error", (error) => {
+      tiktokRuntime.state = "error";
+      tiktokRuntime.lastError = String(error?.message || error || "tiktok_error").slice(0, 240);
+      console.error(`TikTok connection error (@${username}):`, tiktokRuntime.lastError);
+    });
+  }
+
+  async function connectOnce(targetUsername) {
+    if (connectInFlight || loopStopping) return;
+    const clean = normalizeTikTokUsername(targetUsername);
+    if (!clean || !TIKTOK_HANDLE_REGEX.test(clean)) {
+      tiktokRuntime.state = "error";
+      tiktokRuntime.lastError = "invalid_tiktok_username";
+      return;
+    }
+    connectInFlight = true;
+    try {
+      await disconnectCurrentTikTok();
+      const conn = tiktokFactory(clean);
+      activeConnection = conn;
+      bindTikTokListeners(conn, clean);
+
+      tiktokRuntime.username = clean;
+      tiktokRuntime.state = "connecting";
+      tiktokRuntime.lastError = "";
+
+      const isLive = typeof conn.waitUntilLive === "function"
+        ? await conn.waitUntilLive(15).then(() => true).catch((err) => {
+            if (/not live|offline/i.test(String(err?.message || err))) return false;
+            throw err;
+          })
+        : true;
+
+      if (loopStopping || !tiktokRuntime.autoReconnectEnabled) return;
+      if (!isLive) {
+        tiktokRuntime.state = "offline";
+        tiktokRuntime.lastError = "Account is currently offline";
+        return;
+      }
+
+      const roomState = await conn.connect();
+      tiktokRuntime.state = "connected";
+      tiktokRuntime.roomId = String(roomState?.roomId || "");
+      tiktokRuntime.lastConnectedAt = new Date().toISOString();
+      tiktokRuntime.lastError = "";
+      tiktokRuntime.reconnectAttempts = 0;
+
+      await new Promise((resolve) => {
+        conn.once("disconnected", resolve);
+      });
+      if (!loopStopping && activeConnection === conn) {
+        tiktokRuntime.state = "disconnected";
+        tiktokRuntime.lastDisconnectedAt = new Date().toISOString();
+      }
+    } catch (error) {
+      const msg = String(error?.message || error || "connection_failed");
+      tiktokRuntime.state = /offline|not live/i.test(msg) ? "offline" : "error";
+      tiktokRuntime.lastError = msg.slice(0, 240);
+      tiktokRuntime.reconnectAttempts += 1;
+    } finally {
+      connectInFlight = false;
+    }
+  }
+
+  async function startTikTokLoop() {
+    const savedHandle = await redis.get(TIKTOK_USERNAME_KEY).catch(() => null);
+    if (savedHandle && normalizeTikTokUsername(savedHandle)) {
+      tiktokRuntime.username = normalizeTikTokUsername(savedHandle);
+    }
+
+    while (!loopStopping) {
+      if (!tiktokRuntime.autoReconnectEnabled) {
+        await new Promise((resolve) => {
+          loopWakeResolve = resolve;
+          setTimeout(resolve, 15000);
+        });
+        continue;
+      }
+
+      await connectOnce(tiktokRuntime.username);
+      if (loopStopping) break;
+
+      const backoffMs = Math.min(60000, 15000 + tiktokRuntime.reconnectAttempts * 15000);
+      await new Promise((resolve) => {
+        loopWakeResolve = resolve;
+        setTimeout(resolve, backoffMs);
+      });
+    }
+  }
+
+  // CORS middleware
+  app.use((req, res, next) => {
+    const origin = req.get("Origin");
+    if (origin && allowedOrigins.has(origin.replace(/\/+$/, ""))) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Access-Control-Allow-Credentials", "true");
+      res.setHeader(
+        "Access-Control-Allow-Headers",
+        "Content-Type, X-API-Key, X-Admin-Token, Authorization, X-Rixo-Client"
+      );
+      res.setHeader(
+        "Access-Control-Allow-Methods",
+        "GET, POST, PUT, DELETE, OPTIONS"
+      );
+      res.setHeader("Vary", "Origin");
+    }
+
+    if (req.method === "OPTIONS") {
+      if (!origin || !allowedOrigins.has(origin.replace(/\/+$/, ""))) {
+        return res.sendStatus(403);
+      }
+      return res.sendStatus(204);
+    }
+    next();
+  });
+
+  app.use(express.json({ limit: "32kb" }));
+
+  app.get("/health", (_req, res) => {
+    res.json({
+      ok: true,
+      service: "rxdz-live",
+      tiktokState: tiktokRuntime.state,
+      tiktokUsername: tiktokRuntime.username,
+    });
+  });
+
+  // Admin auth
+  app.post("/api/admin/login", requireFrontend, async (req, res) => {
+    const ip = req.ip || "unknown";
+    const now = Date.now();
+    const record = loginFailuresByIp.get(ip) || { count: 0, windowStart: now };
+    if (now - record.windowStart > LOGIN_WINDOW_MS) {
+      record.count = 0;
+      record.windowStart = now;
+    }
+    if (record.count >= LOGIN_MAX_FAILURES) {
+      return res.status(429).json({ error: "too_many_attempts" });
+    }
+
     const password = String(req.body?.password || "");
-
-    if (!safeEqual(password, RXDZ_ADMIN_PASSWORD)) {
+    if (!safeEqual(password, rxdzAdminPassword)) {
+      record.count += 1;
+      loginFailuresByIp.set(ip, record);
       return res.status(401).json({ error: "invalid_password" });
     }
 
-    const expiry = Date.now() + SESSION_DURATION;
+    loginFailuresByIp.delete(ip);
+    const expiry = Date.now() + SESSION_DURATION_MS;
     const token = `${expiry}.${signSession(expiry)}`;
 
     res.cookie(SESSION_COOKIE, token, {
       httpOnly: true,
       secure: true,
       sameSite: "none",
-      maxAge: SESSION_DURATION,
+      maxAge: SESSION_DURATION_MS,
       path: "/",
     });
 
-    // Also return the signed session token for clients that cannot persist
-    // third-party cookies. The frontend stores it and sends X-Admin-Token.
-    return res.json({ ok: true, token });
-  }
-);
+    const clientType = req.get("Origin") ? "web" : "android";
+    return res.json({ ok: true, token, expiresAt: new Date(expiry).toISOString(), clientType });
+  });
 
-// Check current login
-app.get(
-  "/api/admin/me",
-  requireFrontend,
-  (req, res) => {
+  app.get("/api/admin/me", requireFrontend, (req, res) => {
     res.json({ authenticated: isAuthenticated(req) });
-  }
-);
+  });
 
-// Admin logout
-app.post(
-  "/api/admin/logout",
-  requireFrontend,
-  (_req, res) => {
+  app.post("/api/admin/logout", requireFrontend, (_req, res) => {
     res.clearCookie(SESSION_COOKIE, {
       httpOnly: true,
       secure: true,
       sameSite: "none",
       path: "/",
     });
-
     res.json({ ok: true });
-  }
-);
+  });
 
-// Read demo settings
-app.get(
-  "/api/admin/config",
-  requireFrontend,
-  requireAdmin,
-  async (_req, res) => {
+  // Live diagnostics, TikTok connection, events & queue (Admin protected)
+  app.get("/api/admin/status", requireFrontend, requireAdmin, async (_req, res) => {
+    try {
+      const [queueItems, demo, djItems, djControl] = await Promise.all([
+        getQueueSnapshot(100),
+        getDemoConfig(),
+        getDJLibrary(),
+        getDJControl(),
+      ]);
+      const uptimeMs =
+        tiktokRuntime.state === "connected" && tiktokRuntime.lastConnectedAt
+          ? Math.max(0, Date.now() - Date.parse(tiktokRuntime.lastConnectedAt))
+          : 0;
+      res.json({
+        ok: true,
+        serverTime: new Date().toISOString(),
+        tiktok: {
+          ...tiktokRuntime,
+          uptimeMs,
+        },
+        queue: {
+          count: queueItems.length,
+        },
+        demo: {
+          enabled: Boolean(demo.enabled),
+          namesCount: Array.isArray(demo.names) ? demo.names.length : 0,
+        },
+        dj: {
+          count: Array.isArray(djItems) ? djItems.length : 0,
+          playing: Boolean(djControl.playing),
+          activeId: djControl.activeId || null,
+        },
+      });
+    } catch (error) {
+      console.error("Could not read admin status:", error);
+      res.status(500).json({ error: "status_read_failed" });
+    }
+  });
+
+  app.post("/api/admin/tiktok/reconnect", requireFrontend, requireAdmin, async (req, res) => {
+    const requestedHandle = req.body?.username
+      ? normalizeTikTokUsername(req.body.username)
+      : tiktokRuntime.username;
+    if (!requestedHandle || !TIKTOK_HANDLE_REGEX.test(requestedHandle)) {
+      return res.status(400).json({ error: "invalid_tiktok_username" });
+    }
+    if (requestedHandle !== tiktokRuntime.username) {
+      tiktokRuntime.username = requestedHandle;
+      await redis.set(TIKTOK_USERNAME_KEY, requestedHandle).catch(() => {});
+    }
+    tiktokRuntime.autoReconnectEnabled = true;
+    tiktokRuntime.reconnectAttempts = 0;
+    await disconnectCurrentTikTok();
+    wakeReconnectLoop();
+    res.json({ ok: true, tiktok: tiktokRuntime });
+  });
+
+  app.post("/api/admin/tiktok/disconnect", requireFrontend, requireAdmin, async (_req, res) => {
+    tiktokRuntime.autoReconnectEnabled = false;
+    await disconnectCurrentTikTok();
+    tiktokRuntime.state = "disconnected";
+    tiktokRuntime.lastDisconnectedAt = new Date().toISOString();
+    res.json({ ok: true, tiktok: tiktokRuntime });
+  });
+
+  app.get("/api/admin/events", requireFrontend, requireAdmin, async (req, res) => {
+    const parsedLimit = Number.parseInt(String(req.query.limit ?? "50"), 10);
+    const limit = Number.isFinite(parsedLimit) ? Math.min(Math.max(parsedLimit, 1), 120) : 50;
+    let events = recentEventsMemory.slice(0, limit);
+    if (!events.length && typeof redis.lrange === "function") {
+      const stored = await redis.lrange(EVENTS_KEY, 0, limit - 1).catch(() => []);
+      events = (Array.isArray(stored) ? stored : []).map((x) =>
+        typeof x === "string" ? JSON.parse(x) : x
+      );
+    }
+    res.json({ events });
+  });
+
+  app.get("/api/admin/queue", requireFrontend, requireAdmin, async (req, res) => {
+    try {
+      const parsedLimit = Number.parseInt(String(req.query.limit ?? "50"), 10);
+      const limit = Number.isFinite(parsedLimit) ? Math.min(Math.max(parsedLimit, 1), 100) : 50;
+      const viewers = await getQueueSnapshot(limit);
+      res.json({ viewers });
+    } catch (error) {
+      console.error("Could not read admin queue:", error);
+      res.status(500).json({ error: "queue_read_failed" });
+    }
+  });
+
+  app.delete("/api/admin/queue", requireFrontend, requireAdmin, async (_req, res) => {
+    try {
+      await redis.del(QUEUE_KEY);
+      res.json({ ok: true });
+    } catch (error) {
+      console.error("Could not clear admin queue:", error);
+      res.status(500).json({ error: "queue_clear_failed" });
+    }
+  });
+
+  // RXDZ DJ endpoints
+  app.get("/api/admin/dj", requireFrontend, requireAdmin, async (_req, res) => {
+    try {
+      res.json({ items: await getDJLibrary(), control: await getDJControl() });
+    } catch (e) {
+      console.error("DJ read failed:", e);
+      res.status(500).json({ error: "dj_read_failed" });
+    }
+  });
+
+  app.put("/api/admin/dj", requireFrontend, requireAdmin, async (req, res) => {
+    try {
+      if (!Array.isArray(req.body?.items) || req.body.items.length > 300) {
+        return res.status(400).json({ error: "invalid_dj_library" });
+      }
+      const items = req.body.items.map(cleanDJItem);
+      if (
+        items.some(
+          (x) =>
+            !x.name ||
+            !x.animationId ||
+            (!x.audioFile && !/^https:\/\//i.test(x.audioUrl))
+        )
+      ) {
+        return res.status(400).json({ error: "each_dance_needs_name_animation_and_audio" });
+      }
+      await saveDJLibrary(items);
+      res.json({ ok: true, items });
+    } catch (e) {
+      console.error("DJ save failed:", e);
+      res.status(500).json({ error: "dj_save_failed" });
+    }
+  });
+
+  app.post(
+    "/api/admin/dj/upload",
+    requireFrontend,
+    requireAdmin,
+    express.raw({ type: () => true, limit: "25mb" }),
+    async (req, res) => {
+      try {
+        const mime = String(req.get("Content-Type") || "")
+          .toLowerCase()
+          .split(";")[0]
+          .trim();
+        if (!mime.startsWith("audio/") && !["application/ogg", "video/mp4"].includes(mime)) {
+          return res.status(415).json({ error: "audio_file_required" });
+        }
+        if (!Buffer.isBuffer(req.body) || !req.body.length) {
+          return res.status(400).json({ error: "empty_audio_file" });
+        }
+        await ensureAudioDir();
+        const extByMime = {
+          "audio/mpeg": ".mp3",
+          "audio/mp3": ".mp3",
+          "audio/wav": ".wav",
+          "audio/x-wav": ".wav",
+          "audio/ogg": ".ogg",
+          "application/ogg": ".ogg",
+          "audio/mp4": ".m4a",
+          "video/mp4": ".m4a",
+          "audio/aac": ".aac",
+          "audio/webm": ".webm",
+        };
+        const filename = crypto.randomUUID() + (extByMime[mime] || ".audio");
+        const target = path.resolve(AUDIO_DIR, filename);
+        if (!target.startsWith(AUDIO_DIR + path.sep)) {
+          return res.status(400).json({ error: "invalid_audio_path" });
+        }
+        await fs.writeFile(target, req.body, { flag: "wx" });
+        res.json({ ok: true, filename, url: "/media/" + filename, size: req.body.length });
+      } catch (e) {
+        console.error("Audio upload failed:", e);
+        res.status(e.status === 413 ? 413 : 500).json({
+          error: e.status === 413 ? "audio_too_large_25mb_max" : "audio_upload_failed",
+        });
+      }
+    }
+  );
+
+  app.delete("/api/admin/dj/audio/:filename", requireFrontend, requireAdmin, async (req, res) => {
+    try {
+      const resolved = resolveAudioPath(req.params.filename);
+      if (!resolved) return res.status(400).json({ error: "invalid_filename" });
+      await fs.unlink(resolved.resolved).catch((e) => {
+        if (e.code !== "ENOENT") throw e;
+      });
+      res.json({ ok: true });
+    } catch (e) {
+      res.status(500).json({ error: "audio_delete_failed" });
+    }
+  });
+
+  app.put("/api/admin/dj/control", requireFrontend, requireAdmin, async (req, res) => {
+    const { playing, activeId, action } = req.body || {};
+    if (typeof playing !== "boolean" || (activeId !== null && typeof activeId !== "string")) {
+      return res.status(400).json({ error: "invalid_dj_control" });
+    }
+    const state = {
+      playing,
+      activeId: activeId || null,
+      action: String(action || (playing ? "play" : "stop")).slice(0, 16),
+      commandId: crypto.randomUUID(),
+      updatedAt: new Date().toISOString(),
+      startAt: Date.now() + 1800,
+    };
+    await redis.set(DJ_CONTROL_KEY, JSON.stringify(state));
+    res.json({ ok: true, control: state });
+  });
+
+  app.get("/media/:filename", async (req, res) => {
+    const resolved = resolveAudioPath(req.params.filename);
+    if (!resolved) return res.sendStatus(404);
+    try {
+      await fs.access(resolved.resolved);
+      res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      res.sendFile(resolved.resolved);
+    } catch {
+      res.sendStatus(404);
+    }
+  });
+
+  // Demo settings
+  app.get("/api/admin/config", requireFrontend, requireAdmin, async (_req, res) => {
     try {
       res.json(await getDemoConfig());
     } catch (error) {
       console.error("Could not read demo config:", error);
       res.status(500).json({ error: "config_read_failed" });
     }
-  }
-);
+  });
 
-// Save demo settings
-app.put(
-  "/api/admin/config",
-  requireFrontend,
-  requireAdmin,
-  async (req, res) => {
+  app.put("/api/admin/config", requireFrontend, requireAdmin, async (req, res) => {
     try {
       const names = req.body?.names;
       const enabled = req.body?.enabled;
-
       if (
         !Array.isArray(names) ||
         names.length < 1 ||
-        names.length > 100 ||
-        names.some(
-          (name) =>
-            typeof name !== "string" ||
-            !/^[A-Za-z0-9_]{3,20}$/.test(name)
-        ) ||
+        names.length > 500 ||
+        names.some((name) => typeof name !== "string" || !ROBLOX_USERNAME_REGEX.test(name)) ||
         typeof enabled !== "boolean"
       ) {
-        return res.status(400).json({
-          error: "invalid_demo_config",
-        });
+        return res.status(400).json({ error: "invalid_demo_config" });
       }
-
       const config = {
         enabled,
         names,
         updatedAt: new Date().toISOString(),
       };
-
       await redis.set(DEMO_CONFIG_KEY, JSON.stringify(config));
-
       return res.json({ ok: true, config });
     } catch (error) {
       console.error("Could not save demo config:", error);
       return res.status(500).json({ error: "config_save_failed" });
     }
-  }
-);
+  });
 
-// Roblox reads demo settings using its private API key
-app.get(
-  "/api/roblox/control",
-  requireRobloxKey,
-  async (_req, res) => {
+  // Preserved Roblox Poller API Contracts (X-API-Key only)
+  app.get("/api/roblox/pull", requireRobloxKey, async (req, res) => {
+    const parsed = Number.parseInt(String(req.query.max ?? "3"), 10);
+    const max = Number.isFinite(parsed) ? Math.min(Math.max(parsed, 1), 20) : 3;
+    try {
+      const viewers = [];
+      for (let i = 0; i < max; i++) {
+        const item = await redis.rpop(QUEUE_KEY);
+        if (!item) break;
+        viewers.push(typeof item === "string" ? JSON.parse(item) : item);
+      }
+      return res.json({ viewers });
+    } catch (error) {
+      console.error("Redis queue error:", error);
+      return res.status(500).json({ error: "queue_read_failed" });
+    }
+  });
+
+  app.get("/api/roblox/control", requireRobloxKey, async (_req, res) => {
     try {
       const config = await getDemoConfig();
       res.json(config);
@@ -394,153 +836,95 @@ app.get(
       console.error("Could not read Roblox control:", error);
       res.status(500).json({ error: "control_read_failed" });
     }
-  }
-);
+  });
 
-// Existing Roblox viewer queue endpoint
-app.get("/api/roblox/pull", requireRobloxKey, async (req, res) => {
-  const parsed = Number.parseInt(String(req.query.max ?? "3"), 10);
-
-  const max = Number.isFinite(parsed)
-    ? Math.min(Math.max(parsed, 1), 20)
-    : 3;
-
-  try {
-    const viewers = [];
-
-    for (let i = 0; i < max; i++) {
-      const item = await redis.rpop(QUEUE_KEY);
-      if (!item) break;
-
-      viewers.push(
-        typeof item === "string" ? JSON.parse(item) : item
-      );
-    }
-
-    return res.json({ viewers });
-  } catch (error) {
-    console.error("Redis queue error:", error);
-    return res.status(500).json({ error: "queue_read_failed" });
-  }
-});
-
-// Start server
-const server = app.listen(Number(PORT), "0.0.0.0", () => {
-  console.log(`RXDZ worker API listening on port ${PORT}`);
-});
-
-// TikTok connection
-const connection = new TikTokLiveConnection(TIKTOK_USERNAME, {
-  processInitialData: false,
-  enableExtendedGiftInfo: false,
-});
-
-// Username-only join command
-function parseJoinCommand(comment) {
-  const match = String(comment ?? "")
-    .trim()
-    .match(/^([A-Za-z0-9_]{3,20})$/);
-
-  return match ? match[1] : null;
-}
-
-// Receive TikTok chat
-connection.on(WebcastEvent.CHAT, async (data) => {
-  try {
-    const comment = String(
-      data.content ?? data.comment ?? ""
-    ).trim();
-
-    const tiktokName =
-      data.user?.displayId ||
-      data.user?.uniqueId ||
-      data.user?.nickname ||
-      "TikTokUser";
-
-    console.log(
-      `TikTok comment received from @${tiktokName}: ${comment}`
-    );
-
-    const robloxName = parseJoinCommand(comment);
-    if (!robloxName) return;
-
-    const entry = {
-      tiktok: String(tiktokName).slice(0, 40),
-      roblox: robloxName,
-      receivedAt: new Date().toISOString(),
-    };
-
-    await redis.lpush(QUEUE_KEY, JSON.stringify(entry));
-
-    console.log(
-      `Queued TikTok @${entry.tiktok} -> Roblox ${entry.roblox}`
-    );
-  } catch (error) {
-    console.error("Could not process TikTok comment:", error);
-  }
-});
-
-connection.on("error", (error) => {
-  console.error("TikTok connection error:", error);
-});
-
-function delay(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-let stopping = false;
-
-async function keepTikTokConnected() {
-  while (!stopping) {
+  app.get("/api/roblox/dj-control", requireRobloxKey, async (_req, res) => {
     try {
-      if (!connection.isConnected) {
-        console.log(`Waiting for TikTok LIVE: @${TIKTOK_USERNAME}`);
-        await connection.waitUntilLive(60);
-
-        if (stopping) break;
-
-        console.log("TikTok LIVE detected. Connecting...");
-        await connection.connect();
-
-        console.log(`Connected to TikTok LIVE: @${TIKTOK_USERNAME}`);
-      }
-
-      await new Promise((resolve) => {
-        connection.once("disconnected", resolve);
-      });
-
-      if (!stopping) {
-        console.log("TikTok disconnected. Reconnecting...");
-        await delay(30000);
-      }
-    } catch (error) {
-      if (stopping) break;
-
-      console.error("TikTok connection attempt failed:", error);
-      console.log("Retrying in 60 seconds...");
-      await delay(60000);
+      const [control, items] = await Promise.all([getDJControl(), getDJLibrary()]);
+      res.json({ ...control, dance: items.find((x) => x.id === control.activeId) || null });
+    } catch (e) {
+      res.status(500).json({ error: "dj_control_read_failed" });
     }
-  }
+  });
+
+  return {
+    app,
+    tiktokRuntime,
+    processIncomingTikTokChat,
+    startTikTokLoop,
+    stop: async () => {
+      loopStopping = true;
+      wakeReconnectLoop();
+      await disconnectCurrentTikTok();
+    },
+  };
 }
 
-keepTikTokConnected().catch((error) => {
-  console.error("Connection manager error:", error);
-});
+const isMainEntry =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
-async function shutdown() {
-  if (stopping) return;
+if (isMainEntry) {
+  const {
+    TIKTOK_USERNAME,
+    UPSTASH_REDIS_REST_URL,
+    UPSTASH_REDIS_REST_TOKEN,
+    RXDZ_API_KEY,
+    RXDZ_ADMIN_PASSWORD,
+    RXDZ_SESSION_SECRET,
+    RXDZ_FRONTEND_ORIGIN = "https://ridz12806.github.io",
+    RXDZ_AUDIO_DIR = "/data/rxdz-audio",
+    PORT = "8080",
+  } = process.env;
 
-  stopping = true;
-  console.log("Shutting down RXDZ worker...");
-
-  try {
-    await connection.disconnect();
-  } catch (error) {
-    console.error("Disconnect error:", error);
+  const required = [
+    ["TIKTOK_USERNAME", TIKTOK_USERNAME],
+    ["UPSTASH_REDIS_REST_URL", UPSTASH_REDIS_REST_URL],
+    ["UPSTASH_REDIS_REST_TOKEN", UPSTASH_REDIS_REST_TOKEN],
+    ["RXDZ_API_KEY", RXDZ_API_KEY],
+    ["RXDZ_ADMIN_PASSWORD", RXDZ_ADMIN_PASSWORD],
+    ["RXDZ_SESSION_SECRET", RXDZ_SESSION_SECRET],
+  ];
+  const missing = required.filter(([, value]) => !value).map(([name]) => name);
+  if (missing.length) {
+    console.error("Missing variables:", missing.join(", "));
+    process.exit(1);
+  }
+  if (RXDZ_SESSION_SECRET.length < 32) {
+    console.error("RXDZ_SESSION_SECRET must be at least 32 characters.");
+    process.exit(1);
   }
 
-  server.close(() => process.exit(0));
-}
+  const redis = new Redis({
+    url: UPSTASH_REDIS_REST_URL,
+    token: UPSTASH_REDIS_REST_TOKEN,
+  });
 
-process.once("SIGTERM", shutdown);
-process.once("SIGINT", shutdown);
+  const runtime = createRxdzApp({
+    redis,
+    tiktokUsername: TIKTOK_USERNAME,
+    rxdzApiKey: RXDZ_API_KEY,
+    rxdzAdminPassword: RXDZ_ADMIN_PASSWORD,
+    rxdzSessionSecret: RXDZ_SESSION_SECRET,
+    frontendOrigin: RXDZ_FRONTEND_ORIGIN,
+    audioDir: RXDZ_AUDIO_DIR,
+    autoConnectTikTok: true,
+  });
+
+  const server = runtime.app.listen(Number(PORT), "0.0.0.0", () => {
+    console.log(`RXDZ worker API listening on port ${PORT}`);
+  });
+
+  runtime.startTikTokLoop().catch((error) => {
+    console.error("Connection manager error:", error);
+  });
+
+  async function shutdown() {
+    console.log("Shutting down RXDZ worker...");
+    await runtime.stop();
+    server.close(() => process.exit(0));
+  }
+
+  process.once("SIGTERM", shutdown);
+  process.once("SIGINT", shutdown);
+}
