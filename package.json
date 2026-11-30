@@ -1,10 +1,11 @@
 {
   "name": "rxdz-live-worker",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node worker.js"
+    "start": "node worker.js",
+    "test": "node --test test/*.test.mjs"
   },
   "engines": {
     "node": ">=20"
