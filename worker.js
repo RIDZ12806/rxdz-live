@@ -58,6 +58,148 @@ export function safeEqual(a, b) {
   return crypto.timingSafeEqual(first, second);
 }
 
+export function normalizeAvatarUrl(raw) {
+  const clean = String(raw ?? "").trim();
+  if (
+    !clean ||
+    clean === "null" ||
+    clean === "undefined" ||
+    clean === "[object Object]"
+  ) {
+    return "";
+  }
+  if (clean.startsWith("//")) {
+    return `https:${clean}`.slice(0, 500);
+  }
+  if (/^https:\/\//i.test(clean)) {
+    return clean.slice(0, 500);
+  }
+  if (/^http:\/\//i.test(clean)) {
+    const rest = clean.slice(7);
+    const lowerHost = rest.toLowerCase();
+    const isLocal =
+      lowerHost.startsWith("127.") ||
+      lowerHost.startsWith("localhost") ||
+      lowerHost.startsWith("10.") ||
+      lowerHost.startsWith("192.168.");
+    return (isLocal ? clean : `https://${rest}`).slice(0, 500);
+  }
+  return "";
+}
+
+export function extractTikTokAvatarUrl(payload) {
+  if (!payload || typeof payload !== "object") {
+    return typeof payload === "string" ? normalizeAvatarUrl(payload) : "";
+  }
+
+  const directKeys = [
+    "avatarUrl",
+    "avatar_url",
+    "profilePictureUrl",
+    "profile_picture_url",
+    "profilePicture",
+    "profile_picture",
+    "avatarThumb",
+    "avatar_thumb",
+    "avatarMedium",
+    "avatar_medium",
+    "avatarLarge",
+    "avatar_large",
+    "avatarLarger",
+    "avatar_larger",
+    "avatar",
+    "headUrl",
+    "head_url",
+    "headImg",
+    "head_img",
+    "iconUrl",
+    "icon_url",
+  ];
+  const nestedUserKeys = [
+    "user",
+    "sender",
+    "author",
+    "member",
+    "actor",
+    "fromUser",
+    "from_user",
+    "profile",
+    "userInfo",
+    "user_info",
+  ];
+
+  function extractFromValue(val, depth = 0) {
+    if (!val || depth > 4) return "";
+    if (typeof val === "string") return normalizeAvatarUrl(val);
+    if (Array.isArray(val)) {
+      for (const item of val) {
+        const hit = extractFromValue(item, depth + 1);
+        if (hit) return hit;
+      }
+      return "";
+    }
+    if (typeof val === "object") {
+      for (const subKey of ["url", "uri", "src", "downloadUrl", "download_url"]) {
+        if (val[subKey]) {
+          const hit = extractFromValue(val[subKey], depth + 1);
+          if (hit) return hit;
+        }
+      }
+      for (const arrKey of ["url", "urlList", "url_list", "urls"]) {
+        if (Array.isArray(val[arrKey])) {
+          const hit = extractFromValue(val[arrKey], depth + 1);
+          if (hit) return hit;
+        }
+      }
+    }
+    return "";
+  }
+
+  const visited = new Set();
+  const queue = [payload];
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (!current || typeof current !== "object" || visited.has(current)) continue;
+    visited.add(current);
+
+    for (const key of directKeys) {
+      if (current[key] !== undefined && current[key] !== null) {
+        const hit = extractFromValue(current[key]);
+        if (hit) return hit;
+      }
+    }
+    for (const nestedKey of nestedUserKeys) {
+      const child = current[nestedKey];
+      if (child && typeof child === "object" && !visited.has(child)) {
+        queue.push(child);
+      }
+    }
+  }
+  return "";
+}
+
+function extractTikTokDisplayName(data) {
+  const candidates = [
+    data?.user?.displayId,
+    data?.user?.uniqueId,
+    data?.user?.nickname,
+    data?.user?.username,
+    data?.member?.displayId,
+    data?.member?.uniqueId,
+    data?.member?.nickname,
+    data?.sender?.uniqueId,
+    data?.sender?.nickname,
+    data?.uniqueId,
+    data?.nickname,
+    data?.username,
+  ];
+  for (const c of candidates) {
+    const clean = String(c ?? "").trim().slice(0, 40);
+    if (clean) return clean;
+  }
+  return "TikTokUser";
+}
+
 export function cleanDJItem(x) {
   const startSeconds = Math.max(0, Math.min(3600, Number(x?.startSeconds) || 0));
   const rawEnd = Math.max(0, Math.min(3600, Number(x?.endSeconds) || 0));
@@ -121,6 +263,7 @@ export function createRxdzApp(options) {
 
   const recentEventsMemory = [];
   const recentQueueSignatures = new Map();
+  const recentMemberSignatures = new Map();
   const loginFailuresByIp = new Map();
 
   const tiktokRuntime = {
@@ -134,9 +277,13 @@ export function createRxdzApp(options) {
     lastError: "",
     reconnectAttempts: 0,
     commentsReceived: 0,
+    membersReceived: 0,
     requestsQueued: 0,
     duplicatesIgnored: 0,
     malformedIgnored: 0,
+    eventsWithAvatar: 0,
+    eventsWithoutAvatar: 0,
+    lastStoredEvent: null,
     autoReconnectEnabled: true,
   };
 
@@ -222,10 +369,34 @@ export function createRxdzApp(options) {
     await fs.mkdir(AUDIO_DIR, { recursive: true });
   }
 
+  function sanitizeDemoRatings(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+    const out = {};
+    for (const [key, val] of Object.entries(raw)) {
+      const cleanKey = String(key || "").trim();
+      if (!ROBLOX_USERNAME_REGEX.test(cleanKey)) continue;
+      if (val === null || val === undefined || val === "") continue;
+      const num = Number(val);
+      if (!Number.isFinite(num)) continue;
+      out[cleanKey] = Math.max(0, Math.min(100, Math.round(num)));
+      if (Object.keys(out).length >= 500) break;
+    }
+    return out;
+  }
+
+  function sanitizeFocusedUser(raw) {
+    if (raw === null || raw === undefined) return null;
+    const clean = String(raw).trim();
+    if (!clean) return null;
+    return ROBLOX_USERNAME_REGEX.test(clean) ? clean : null;
+  }
+
   function defaultDemoConfig() {
     return {
       enabled: false,
       names: DEFAULT_NAMES,
+      ratings: {},
+      focusedUser: null,
       updatedAt: new Date().toISOString(),
     };
   }
@@ -233,7 +404,14 @@ export function createRxdzApp(options) {
   async function getDemoConfig() {
     const stored = await redis.get(DEMO_CONFIG_KEY);
     if (!stored) return defaultDemoConfig();
-    return typeof stored === "string" ? JSON.parse(stored) : stored;
+    const parsed = typeof stored === "string" ? JSON.parse(stored) : stored;
+    return {
+      enabled: Boolean(parsed?.enabled),
+      names: Array.isArray(parsed?.names) ? parsed.names : DEFAULT_NAMES,
+      ratings: sanitizeDemoRatings(parsed?.ratings),
+      focusedUser: sanitizeFocusedUser(parsed?.focusedUser),
+      updatedAt: parsed?.updatedAt || new Date().toISOString(),
+    };
   }
 
   async function getDJLibrary() {
@@ -247,9 +425,16 @@ export function createRxdzApp(options) {
 
   async function getDJControl() {
     const stored = await redis.get(DJ_CONTROL_KEY);
-    return stored
+    const base = stored
       ? (typeof stored === "string" ? JSON.parse(stored) : stored)
       : { playing: false, activeId: null };
+    const rawVol = Number(base?.volume);
+    const volume = Number.isFinite(rawVol) ? Math.max(0, Math.min(1, rawVol)) : 0.85;
+    return {
+      ...base,
+      volume,
+      volumePercent: Math.round(volume * 100),
+    };
   }
 
   async function getQueueSnapshot(limit = 50) {
@@ -264,6 +449,18 @@ export function createRxdzApp(options) {
     if (recentEventsMemory.length > MAX_RECENT_EVENTS) {
       recentEventsMemory.length = MAX_RECENT_EVENTS;
     }
+    if (event.avatarUrl) {
+      tiktokRuntime.eventsWithAvatar += 1;
+    } else {
+      tiktokRuntime.eventsWithoutAvatar += 1;
+    }
+    tiktokRuntime.lastStoredEvent = {
+      id: event.id,
+      status: event.status,
+      tiktok: event.tiktok,
+      hasAvatar: Boolean(event.avatarUrl),
+      receivedAt: event.receivedAt,
+    };
     try {
       await redis.lpush(EVENTS_KEY, JSON.stringify(event));
       if (typeof redis.ltrim === "function") {
@@ -277,6 +474,7 @@ export function createRxdzApp(options) {
   async function processIncomingTikTokChat({ comment, tiktokName, avatarUrl = "" }) {
     const cleanComment = String(comment ?? "").trim().slice(0, 300);
     const cleanTikTok = String(tiktokName || "TikTokUser").trim().slice(0, 40) || "TikTokUser";
+    const cleanAvatar = normalizeAvatarUrl(avatarUrl);
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
 
@@ -323,11 +521,46 @@ export function createRxdzApp(options) {
       comment: cleanComment,
       roblox: robloxName,
       status,
-      avatarUrl: String(avatarUrl || "").slice(0, 500),
+      avatarUrl: cleanAvatar,
       receivedAt: nowIso,
     };
     await recordRecentEvent(eventRecord);
     return { status, queuedEntry, event: eventRecord };
+  }
+
+  async function processIncomingTikTokMember({ tiktokName, avatarUrl = "", dedupeWindowMs = 45000 }) {
+    const cleanTikTok = String(tiktokName || "TikTokUser").trim().slice(0, 40) || "TikTokUser";
+    const cleanAvatar = normalizeAvatarUrl(avatarUrl);
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const key = cleanTikTok.toLowerCase();
+    const prev = recentMemberSignatures.get(key);
+    const shouldThrottle = prev && (nowMs - prev.ts < dedupeWindowMs) && (!cleanAvatar || prev.hasAvatar);
+    if (shouldThrottle) {
+      return { status: "throttled", event: null };
+    }
+    recentMemberSignatures.set(key, { ts: nowMs, hasAvatar: Boolean(cleanAvatar) });
+    if (recentMemberSignatures.size > 500) {
+      const cutoff = nowMs - Math.max(dedupeWindowMs, 45000);
+      for (const [k, v] of recentMemberSignatures.entries()) {
+        if (v.ts < cutoff) recentMemberSignatures.delete(k);
+      }
+    }
+
+    tiktokRuntime.membersReceived += 1;
+    tiktokRuntime.lastEventAt = nowIso;
+
+    const eventRecord = {
+      id: crypto.randomUUID(),
+      tiktok: cleanTikTok,
+      comment: "",
+      roblox: null,
+      status: "member",
+      avatarUrl: cleanAvatar,
+      receivedAt: nowIso,
+    };
+    await recordRecentEvent(eventRecord);
+    return { status: "member", event: eventRecord };
   }
 
   function wakeReconnectLoop() {
@@ -353,24 +586,52 @@ export function createRxdzApp(options) {
   function bindTikTokListeners(conn, username) {
     conn.on(WebcastEvent.CHAT, async (data) => {
       try {
-        const comment = String(data.content ?? data.comment ?? "").trim();
-        const tiktokName =
-          data.user?.displayId ||
-          data.user?.uniqueId ||
-          data.user?.nickname ||
-          "TikTokUser";
-        const avatarUrl = data.user?.profilePictureUrl || "";
+        const comment = String(data?.content ?? data?.comment ?? "").trim();
+        const tiktokName = extractTikTokDisplayName(data);
+        const avatarUrl = extractTikTokAvatarUrl(data);
         await processIncomingTikTokChat({ comment, tiktokName, avatarUrl });
       } catch (error) {
         console.error("Could not process TikTok comment:", error);
       }
     });
 
+    if (WebcastEvent?.MEMBER) {
+      conn.on(WebcastEvent.MEMBER, async (data) => {
+        try {
+          const tiktokName = extractTikTokDisplayName(data);
+          const avatarUrl = extractTikTokAvatarUrl(data);
+          await processIncomingTikTokMember({ tiktokName, avatarUrl });
+        } catch (error) {
+          console.error("Could not process TikTok member join:", error);
+        }
+      });
+    }
+
     if (WebcastEvent?.ROOM_USER) {
-      conn.on(WebcastEvent.ROOM_USER, (data) => {
+      conn.on(WebcastEvent.ROOM_USER, async (data) => {
         const count = Number(data?.viewerCount);
         if (Number.isFinite(count) && count >= 0) {
           tiktokRuntime.viewerCount = count;
+        }
+        const viewerEntries = Array.isArray(data?.ranksList)
+          ? data.ranksList
+          : Array.isArray(data?.topViewers)
+            ? data.topViewers
+            : [];
+        for (const entry of viewerEntries.slice(0, 10)) {
+          try {
+            const u = entry?.user || entry;
+            const handle = extractTikTokDisplayName({ user: u });
+            if (handle && handle !== "TikTokUser") {
+              await processIncomingTikTokMember({
+                tiktokName: handle,
+                avatarUrl: extractTikTokAvatarUrl(u),
+                dedupeWindowMs: 120000,
+              });
+            }
+          } catch {
+            // ignore malformed room user entry
+          }
         }
       });
     }
@@ -750,13 +1011,40 @@ export function createRxdzApp(options) {
     if (typeof playing !== "boolean" || (activeId !== null && typeof activeId !== "string")) {
       return res.status(400).json({ error: "invalid_dj_control" });
     }
+    const existing = await getDJControl();
+    const hasVol = req.body && Object.prototype.hasOwnProperty.call(req.body, "volume");
+    const rawVol = hasVol ? Number(req.body.volume) : Number(existing.volume);
+    const volume = Number.isFinite(rawVol) ? Math.max(0, Math.min(1, rawVol)) : 0.85;
     const state = {
       playing,
       activeId: activeId || null,
       action: String(action || (playing ? "play" : "stop")).slice(0, 16),
+      volume,
+      volumePercent: Math.round(volume * 100),
       commandId: crypto.randomUUID(),
       updatedAt: new Date().toISOString(),
       startAt: Date.now() + 1800,
+    };
+    await redis.set(DJ_CONTROL_KEY, JSON.stringify(state));
+    res.json({ ok: true, control: state });
+  });
+
+  app.put("/api/admin/dj/volume", requireFrontend, requireAdmin, async (req, res) => {
+    const body = req.body || {};
+    let rawVol = Number(body.volume);
+    if (!Number.isFinite(rawVol) && body.volumePercent !== undefined) {
+      rawVol = Number(body.volumePercent) / 100;
+    }
+    if (!Number.isFinite(rawVol)) {
+      return res.status(400).json({ error: "invalid_dj_volume" });
+    }
+    const volume = Math.max(0, Math.min(1, rawVol));
+    const existing = await getDJControl();
+    const state = {
+      ...existing,
+      volume,
+      volumePercent: Math.round(volume * 100),
+      updatedAt: new Date().toISOString(),
     };
     await redis.set(DJ_CONTROL_KEY, JSON.stringify(state));
     res.json({ ok: true, control: state });
@@ -797,9 +1085,14 @@ export function createRxdzApp(options) {
       ) {
         return res.status(400).json({ error: "invalid_demo_config" });
       }
+      const existing = await getDemoConfig();
+      const hasRatings = req.body && Object.prototype.hasOwnProperty.call(req.body, "ratings");
+      const hasFocused = req.body && Object.prototype.hasOwnProperty.call(req.body, "focusedUser");
       const config = {
         enabled,
         names,
+        ratings: hasRatings ? sanitizeDemoRatings(req.body.ratings) : (existing.ratings || {}),
+        focusedUser: hasFocused ? sanitizeFocusedUser(req.body.focusedUser) : (existing.focusedUser || null),
         updatedAt: new Date().toISOString(),
       };
       await redis.set(DEMO_CONFIG_KEY, JSON.stringify(config));
@@ -807,6 +1100,56 @@ export function createRxdzApp(options) {
     } catch (error) {
       console.error("Could not save demo config:", error);
       return res.status(500).json({ error: "config_save_failed" });
+    }
+  });
+
+  app.put("/api/admin/demo/spotlight", requireFrontend, requireAdmin, async (req, res) => {
+    try {
+      const existing = await getDemoConfig();
+      const body = req.body || {};
+      const nextRatings = Object.prototype.hasOwnProperty.call(body, "ratings")
+        ? sanitizeDemoRatings(body.ratings)
+        : { ...(existing.ratings || {}) };
+
+      if (typeof body.ratingTarget === "string" && ROBLOX_USERNAME_REGEX.test(body.ratingTarget.trim())) {
+        const key = body.ratingTarget.trim();
+        const existingKey = Object.keys(nextRatings).find((k) => k.toLowerCase() === key.toLowerCase());
+        if (existingKey && existingKey !== key) delete nextRatings[existingKey];
+        if (body.ratingPercent === null || body.ratingPercent === undefined || body.ratingPercent === "") {
+          delete nextRatings[key];
+        } else {
+          const pct = Number(body.ratingPercent);
+          if (Number.isFinite(pct)) {
+            nextRatings[key] = Math.max(0, Math.min(100, Math.round(pct)));
+          }
+        }
+      }
+
+      let nextFocused = existing.focusedUser || null;
+      if (Object.prototype.hasOwnProperty.call(body, "focusedUser")) {
+        if (body.focusedUser !== null && body.focusedUser !== "" && !ROBLOX_USERNAME_REGEX.test(String(body.focusedUser).trim())) {
+          return res.status(400).json({ error: "invalid_focused_user" });
+        }
+        nextFocused = sanitizeFocusedUser(body.focusedUser);
+      }
+
+      const config = {
+        ...existing,
+        ratings: nextRatings,
+        focusedUser: nextFocused,
+        updatedAt: new Date().toISOString(),
+      };
+      await redis.set(DEMO_CONFIG_KEY, JSON.stringify(config));
+      return res.json({
+        ok: true,
+        config,
+        focusedUser: config.focusedUser,
+        ratings: config.ratings,
+        mode: config.focusedUser ? "spotlight" : "queue",
+      });
+    } catch (error) {
+      console.error("Could not update demo spotlight:", error);
+      return res.status(500).json({ error: "spotlight_save_failed" });
     }
   });
 
@@ -821,7 +1164,19 @@ export function createRxdzApp(options) {
         if (!item) break;
         viewers.push(typeof item === "string" ? JSON.parse(item) : item);
       }
-      return res.json({ viewers });
+      const config = await getDemoConfig();
+      const hasFocus = Boolean(config.focusedUser);
+      return res.json({
+        viewers,
+        spotlight: {
+          focusedUser: config.focusedUser || null,
+          mode: hasFocus ? "spotlight" : "queue",
+          keepInCenter: hasFocus,
+          preserveLargeSize: hasFocus,
+          continueDance: true,
+          spotlightPriority: hasFocus,
+        },
+      });
     } catch (error) {
       console.error("Redis queue error:", error);
       return res.status(500).json({ error: "queue_read_failed" });
@@ -831,10 +1186,47 @@ export function createRxdzApp(options) {
   app.get("/api/roblox/control", requireRobloxKey, async (_req, res) => {
     try {
       const config = await getDemoConfig();
-      res.json(config);
+      const hasFocus = Boolean(config.focusedUser);
+      res.json({
+        ...config,
+        mode: hasFocus ? "spotlight" : "queue",
+        keepInCenter: hasFocus,
+        preserveLargeSize: hasFocus,
+        continueDance: true,
+        spotlightPriority: hasFocus,
+        spotlight: {
+          focusedUser: config.focusedUser || null,
+          mode: hasFocus ? "spotlight" : "queue",
+          keepInCenter: hasFocus,
+          preserveLargeSize: hasFocus,
+          continueDance: true,
+          spotlightPriority: hasFocus,
+        },
+      });
     } catch (error) {
       console.error("Could not read Roblox control:", error);
       res.status(500).json({ error: "control_read_failed" });
+    }
+  });
+
+  app.get("/api/roblox/spotlight", requireRobloxKey, async (_req, res) => {
+    try {
+      const config = await getDemoConfig();
+      const hasFocus = Boolean(config.focusedUser);
+      res.json({
+        ok: true,
+        focusedUser: config.focusedUser || null,
+        mode: hasFocus ? "spotlight" : "queue",
+        keepInCenter: hasFocus,
+        preserveLargeSize: hasFocus,
+        continueDance: true,
+        spotlightPriority: hasFocus,
+        ratings: config.ratings || {},
+        updatedAt: config.updatedAt,
+      });
+    } catch (error) {
+      console.error("Could not read Roblox spotlight:", error);
+      res.status(500).json({ error: "spotlight_read_failed" });
     }
   });
 
@@ -851,6 +1243,7 @@ export function createRxdzApp(options) {
     app,
     tiktokRuntime,
     processIncomingTikTokChat,
+    processIncomingTikTokMember,
     startTikTokLoop,
     stop: async () => {
       loopStopping = true;
