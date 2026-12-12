@@ -5,6 +5,7 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createAvatarService } from "./avatar.mjs";
 
 export const QUEUE_KEY = "rxdz:queue";
 export const DEMO_CONFIG_KEY = "rxdz:demo:config";
@@ -240,6 +241,7 @@ export function createRxdzApp(options) {
         enableExtendedGiftInfo: false,
       }),
     autoConnectTikTok = false,
+    avatarService = createAvatarService(),
   } = options;
 
   if (!redis) throw new Error("redis_required");
@@ -439,9 +441,11 @@ export function createRxdzApp(options) {
 
   async function getQueueSnapshot(limit = 50) {
     const rawItems = await redis.lrange(QUEUE_KEY, 0, Math.max(0, limit - 1));
-    return (Array.isArray(rawItems) ? rawItems : []).map((item) =>
-      typeof item === "string" ? JSON.parse(item) : item
-    );
+    // The dashboard only needs to know a picture exists, not receive its pixels.
+    return (Array.isArray(rawItems) ? rawItems : []).map((item) => {
+      const { avatar, ...rest } = typeof item === "string" ? JSON.parse(item) : item;
+      return avatar ? { ...rest, hasAvatar: true } : rest;
+    });
   }
 
   async function recordRecentEvent(event) {
@@ -504,10 +508,16 @@ export function createRxdzApp(options) {
             if (ts < cutoff) recentQueueSignatures.delete(k);
           }
         }
+        // TikTok profile picture as small raw pixels (Roblox cannot load web images).
+        // Best effort: a failure just means the card keeps the Roblox headshot.
+        const avatar = cleanAvatar
+          ? await avatarService.get(cleanAvatar, cleanTikTok)
+          : null;
         queuedEntry = {
           tiktok: cleanTikTok,
           roblox: robloxName,
           receivedAt: nowIso,
+          ...(avatar ? { avatar } : {}),
         };
         await redis.lpush(QUEUE_KEY, JSON.stringify(queuedEntry));
         tiktokRuntime.requestsQueued += 1;

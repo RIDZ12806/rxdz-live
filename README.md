@@ -30,3 +30,13 @@ This matches the existing Roblox poller response shape.
 
 ## Notes
 The TikTok connector is an unofficial community library; TikTok protocol changes or restrictions may interrupt connectivity. This worker does not edit Roblox scripts or maps.
+
+## TikTok profile pictures on the Roblox cards
+
+When a viewer's `/rx` command is queued, `avatar.mjs` downloads their TikTok profile picture,
+resizes it with `sharp` to `AVATAR_SIZE` (default 64) and adds it to the queued entry as
+`avatar: { size, format: "rgb", data: <base64 of size*size*3 bytes> }`. `/api/roblox/pull` returns it
+with each viewer; the dashboard queue view only gets `hasAvatar: true`.
+
+Optional environment variables: `AVATAR_ENABLED=0` turns it off, `AVATAR_SIZE` (16-128).
+If the download or `sharp` fails the viewer is still queued, just without a picture.
