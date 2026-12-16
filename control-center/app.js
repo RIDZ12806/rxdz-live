@@ -60,7 +60,7 @@ bindAudioGroup("ui","uiVolume","uiVolumeValue","setUiVolumeBtn");
 bindAudioGroup("amb","ambVolume","ambVolumeValue","setAmbVolumeBtn");
 $("robloxDjPlayBtn").addEventListener("click",()=>{
   const id=$("robloxAnimationId").value.trim();
-  if(!/^\\d{1,24}$/.test(id)||Number(id)<=0){notice("أدخل رقم Animation ID صحيحاً.",true);return;}
+  if(!/^\d{1,24}$/.test(id)||Number(id)<=0){notice("أدخل رقم Animation ID صحيحاً.",true);return;}
   sendRobloxCommand("dj.play",{animationId:id});
 });
 $("robloxDjStopBtn").addEventListener("click",()=>sendRobloxCommand("dj.stop",{}));
