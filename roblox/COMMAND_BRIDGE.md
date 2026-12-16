@@ -24,11 +24,22 @@ The existing viewer, Demo, spotlight, and DJ polling URLs remain unchanged.
 - `audio.groupVolume`: changes the existing SFX, UI, or ambience SoundGroup volume.
 - `dj.play` / `dj.stop`: controls the current R15 DJ animation. A direct command remains active until the dashboard changes its existing DJ control command.
 - `character.visibility`: hides/restores current live-line characters, by Roblox username or all.
-- `effect.trigger`: short-lived scan highlight, spotlight, or confetti effect on current live-line characters.
+- `effect.trigger`: short-lived scan highlight, spotlight, or confetti effect on a selected live-line character or all.
+- `door.set`: opens or closes the existing `RXDZ_DoorOpen` attribute-driven door.
+- `lights.set`: toggles existing facility PointLights, SpotLights, SurfaceLights and named glow parts, restoring their original state.
+- `admission.config`: pauses/resumes the admission director and changes the number admitted per door batch (1–4).
+- `scanner.test`: runs the existing scanner on a selected live-line character, all live-line characters, or the gun view alone with no character.
+- `character.rating`: overrides the selected live character's rating for its next scan/result.
+
+## Live character selector
+- The active LiveServer exposes `RXDZ_GetLiveCharacters` as a server-only BindableFunction.
+- The Bridge posts the live roster to Railway every poll cycle; the dashboard reads it from an authenticated admin endpoint.
+- The roster is short-lived (25 seconds). If Roblox stops heartbeating, the dashboard marks the list offline and clears stale characters.
 
 ## Not yet implemented
 - `profile.apply` is deliberately acknowledged as failed with `profiles_not_configured_in_this_map_yet`. The map does not currently contain a persistent profile catalogue or save/load contract; this must be designed before enabling it in the dashboard.
-- Effects and visibility target the live-line characters managed by `RXDZ_LiveServer`, not actual players in the server.
+- Effects, visibility, scanner targeting, and manual ratings target the live-line characters managed by `RXDZ_LiveServer`, not actual Roblox players in the server.
+- The no-character scanner test animates the scanner view on each connected client; it does not fabricate a viewer or run the character kill sequence.
 
 ## Security and setup
 - Reuses the existing Roblox experience secret `RXDZ_API_KEY`; no new Railway variable is required.
