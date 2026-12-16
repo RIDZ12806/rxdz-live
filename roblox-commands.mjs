@@ -30,6 +30,12 @@ export function validateRobloxCommand(body) {
     if (typeof p.enabled !== "boolean") return { ok: false, error: "spotlight_state_required" };
     return { ok: true, value: { type, payload: { target, enabled: p.enabled, brightness: clamp(p.brightness, 0, 8, 2), range: clamp(p.range, 4, 40, 18) } } };
   }
+  if (type === "character.freeze") {
+    const target = String(p.target || "");
+    if (target !== "all" && !USERNAME.test(target)) return { ok: false, error: "freeze_target_invalid" };
+    if (typeof p.frozen !== "boolean") return { ok: false, error: "freeze_state_required" };
+    return { ok: true, value: { type, payload: { target, frozen: p.frozen } } };
+  }
   if (type === "character.visibility") {
     const target = String(p.target || "");
     if (target !== "all" && !USERNAME.test(target)) return { ok: false, error: "character_target_invalid" };
