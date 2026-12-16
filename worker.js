@@ -1217,7 +1217,10 @@ export function createRxdzApp(options) {
       for (const item of (Array.isArray(raw) ? raw : [])) {
         const entry = typeof item === "string" ? JSON.parse(item) : item;
         if (entry?.status === "pending" && Number(entry.expiresAt) > now) {
-          commands.push(entry);
+          // A short Redis lease ensures only one live Roblox server receives this command.
+          // The lease is released by the acknowledgement route.
+          const claim = await redis.set(`rxdz:roblox:command:claim:${entry.id}`, "1", { nx: true, ex: 30 });
+          if (claim === "OK") commands.push(entry);
           if (commands.length >= limit) break;
         }
       }
@@ -1243,6 +1246,7 @@ export function createRxdzApp(options) {
       if (!match) return res.status(404).json({ error: "command_not_found_or_already_acknowledged" });
       const serialized = typeof match === "string" ? match : JSON.stringify(match);
       await redis.lrem(ROBLOX_COMMANDS_KEY, 1, serialized);
+      await redis.del(`rxdz:roblox:command:claim:${commandId}`);
       const result = {
         commandId,
         status,
