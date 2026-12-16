@@ -33,11 +33,11 @@ The login endpoint returns a short-lived signed token in its JSON response and a
 4. Send requests only over HTTPS.
 5. Handle `401 login_required` by returning to the login screen.
 
-The separate control-center origin must be explicitly added to `RXDZ_FRONTEND_ORIGIN` on Railway. The worker accepts a comma-separated origin list. Preserve the existing `https://ridz12806.github.io` value when adding the new origin. Do not use wildcard CORS.
+The GitHub Pages project site `https://ridz12806.github.io/rxdz-live/` has the origin `https://ridz12806.github.io` (the path does not form part of the browser Origin). The worker already allows this origin by default, so no Railway CORS variable change is required for this exact hosting choice. Do not use wildcard CORS.
 
 ## Important CORS observation
 
-The current worker validates the request Origin using `RXDZ_FRONTEND_ORIGIN` (plus the existing legacy GitHub Pages origin). The repository does not yet include a separate control-center frontend, so its final production origin is not known at this stage. Set the exact origin only after the control-center hosting URL is selected.
+The current worker validates the request Origin using `RXDZ_FRONTEND_ORIGIN` and explicitly allows `https://ridz12806.github.io`. GitHub Pages project sites under this account share that origin, including `/rxdz-live/`.
 
 For cookie-based cross-origin requests, browser preflight/CORS handling must also permit credentials and the required headers. Verify this in a browser before deploying any UI. Do not weaken origin validation.
 
@@ -52,7 +52,7 @@ There is no general Roblox command queue or generic sound/effect/character contr
 ## Safe implementation order
 
 1. Connect the control center to existing admin APIs and confirm login/status/queue/DJ reads.
-2. Add the control center's exact deployed origin to Railway configuration without removing existing origins.
+2. For the selected GitHub Pages URL, keep the existing allowed origin `https://ridz12806.github.io`; no CORS variable update is needed.
 3. Design and test the command bridge separately; keep existing Roblox polling response contracts backward-compatible.
 4. Add Sound/Character/Effects commands only after the Roblox-side implementation is reviewed against the supplied `.rbxlx` map.
 5. Deploy through Railway only after tests pass and the branch changes are reviewed.
