@@ -83,13 +83,17 @@ $("robloxDjPlayBtn").addEventListener("click",()=>{
 });
 $("robloxDjStopBtn").addEventListener("click",()=>sendRobloxCommand("dj.stop",{}));
 function setRobloxVisibility(visible){
-  const target=selectedRobloxTarget()==="none"?"all":selectedRobloxTarget();
-  if(target!=="all"&&!/^[A-Za-z0-9_]{3,20}$/.test(target)){notice("أدخل all أو اسم Roblox صالحاً.",true);return;}
+  const target=selectedRobloxTarget();
+  if(target==="none"){notice("اختر شخصية أو جميع الشخصيات أولاً.",true);return;}
   sendRobloxCommand("character.visibility",{target,visible});
 }
 $("showRobloxCharactersBtn").addEventListener("click",()=>setRobloxVisibility(true));
 $("hideRobloxCharactersBtn").addEventListener("click",()=>setRobloxVisibility(false));
-$("triggerRobloxEffectBtn").addEventListener("click",()=>sendRobloxCommand("effect.trigger",{effect:$("robloxEffect").value,target:selectedRobloxTarget()==="none"?"all":selectedRobloxTarget()}));
+$("triggerRobloxEffectBtn").addEventListener("click",()=>{
+  const target=selectedRobloxTarget();
+  if(target==="none"){notice("اختر شخصية أو جميع الشخصيات لتشغيل المؤثر.",true);return;}
+  sendRobloxCommand("effect.trigger",{effect:$("robloxEffect").value,target});
+});
 $("refreshRobloxCommandsBtn").addEventListener("click",()=>loadRobloxCommands().catch(e=>notice(e.message,true)));
 $("refreshRobloxRosterBtn").addEventListener("click",()=>loadRobloxRoster().catch(e=>notice(e.message,true)));
 $("openDoorBtn").addEventListener("click",()=>sendRobloxCommand("door.set",{open:true}));
