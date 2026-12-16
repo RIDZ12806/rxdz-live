@@ -8,7 +8,7 @@ const show = (id, yes=true) => $(id).classList.toggle("hidden", !yes);
 const safe = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function notice(message,error=false){$("notice").textContent=message;$("notice").classList.remove("hidden","error");if(error)$("notice").classList.add("error");}
 function statePill(el,state){el.textContent=state||"غير معروف";el.className="pill "+(state==="connected"?"ok":(["connecting","offline"].includes(state)?"warn":state==="error"||state==="disconnected"?"bad":"muted"));}
-async function api(path,{method="GET",body,auth=true,raw=false,contentType}={}){const headers={};if(!raw)headers["Content-Type"]="application/json";if(contentType)headers["Content-Type"]=contentType;if(adminToken&&auth)headers.Authorization="Bearer "+adminToken;const res=await fetch(API+path,{method,headers,credentials:"include",body:body===undefined?undefined:raw?body:JSON.stringify(body)});let data={};try{data=await res.json()}catch{}if(!res.ok){const e=new Error(data.error||("http_"+res.status));e.status=res.status;throw e}return data;}
+async function api(path,{method="GET",body,auth=true,raw=false,contentType}={}){const headers={};if(!raw)headers["Content-Type"]="application/json";if(contentType)headers["Content-Type"]=contentType;if(adminToken&&auth)headers.Authorization="Bearer "+adminToken;const res=await fetch(API+path,{method,headers,credentials:"include",body:body===undefined?undefined:raw?body:JSON.stringify(body)});let data={};try{data=await res.json()}catch{}if(!res.ok){const e=new Error(data.error||("http_"+res.status+" · "+path));e.status=res.status;e.path=path;throw e}return data;}
 function loginView(){show("loginView");show("dashboardView",false);show("logoutBtn",false);$("connection").textContent="غير متصل";$("connection").className="pill muted";if(refreshTimer)clearInterval(refreshTimer);}
 function dashboardView(){show("loginView",false);show("dashboardView");show("logoutBtn");$("connection").textContent="متصل بالخادم";$("connection").className="pill ok";}
 function renderQueue(items=[]){const root=$("queueList");if(!items.length){root.className="list empty";root.textContent="قائمة الانتظار فارغة.";return}root.className="list";root.innerHTML=items.map((x,i)=>'<div class="item"><div><b>'+safe(x.roblox||"بدون اسم")+'</b><small>@'+safe(x.tiktok||"unknown")+'</small></div><span class="muted">#'+(i+1)+'</span></div>').join("");}
@@ -19,7 +19,27 @@ async function loadEvents(){const d=await api("/api/admin/events?limit=30");rend
 function renderDJ(){const root=$("djLibraryList");if(!djItems.length){root.className="list empty";root.textContent="لا توجد رقصات في المكتبة.";return}root.className="list";root.innerHTML=djItems.map((x,i)=>'<div class="item"><div><b>'+safe(x.name)+'</b><small>Animation: '+safe(x.animationId||"—")+' · '+safe(x.audioName||x.audioFile||"لا يوجد صوت")+'</small></div><button class="danger-outline compact" data-delete-dj="'+i+'">حذف</button></div>').join("");root.querySelectorAll("[data-delete-dj]").forEach(b=>b.addEventListener("click",()=>deleteDance(Number(b.dataset.deleteDj))));const sel=$("danceSelect"),current=sel.value;sel.innerHTML='<option value="">اختر رقصة</option>'+djItems.map(x=>'<option value="'+safe(x.id)+'">'+safe(x.name)+'</option>').join("");if(djItems.some(x=>x.id===current))sel.value=current;}
 async function loadDJ(){const d=await api("/api/admin/dj");djItems=Array.isArray(d.items)?d.items:[];const c=d.control||{};$("volumeRange").value=Math.round((c.volume??.85)*100);$("volumeValue").textContent=$("volumeRange").value+"%";statePill($("djBadge"),c.playing?"connected":"disconnected");renderDJ();}
 async function loadDemo(){demoConfig=await api("/api/admin/config");$("demoEnabled").checked=!!demoConfig.enabled;$("demoNames").value=(demoConfig.names||[]).join("\n");$("focusedUser").value=demoConfig.focusedUser||"";$("ratingTarget").value="";$("ratingPercent").value="";$("ratingSummary").textContent=Object.keys(demoConfig.ratings||{}).length+" لاعب لديه تقييم محفوظ.";}
-async function refreshAll(){try{await Promise.all([loadStatus(),loadQueue(),loadEvents(),loadDJ(),loadDemo(),loadRobloxCommands(),loadRobloxRoster()]);$("connection").textContent="متصل بالخادم";$("connection").className="pill ok"}catch(e){if(e.status===401){adminToken="";loginView();$("loginError").textContent="انتهت الجلسة. سجّل الدخول مجدداً.";return}notice("تعذر تحديث البيانات: "+e.message,true);}}
+async function refreshAll(){
+  const tasks=[loadStatus(),loadQueue(),loadEvents(),loadDJ(),loadDemo(),loadRobloxCommands()];
+  const results=await Promise.allSettled(tasks);
+  const failed=results.find(x=>x.status==="rejected");
+  if(failed){
+    const e=failed.reason;
+    if(e.status===401){adminToken="";loginView();$("loginError").textContent="انتهت الجلسة. سجّل الدخول مجدداً.";return;}
+    notice("تعذر تحديث بعض البيانات: "+e.message,true);
+  }
+  try{
+    await loadRobloxRoster();
+  }catch(e){
+    if(e.status===401){adminToken="";loginView();$("loginError").textContent="انتهت الجلسة. سجّل الدخول مجدداً.";return;}
+    const state=$("robloxRosterState");
+    if(state)state.textContent=e.status===404
+      ?"قائمة الشخصيات غير متاحة بعد على Railway. حدّث خدمة الخادم ثم أعد المحاولة."
+      :"تعذر تحديث قائمة الشخصيات: "+e.message;
+    if(!failed)notice("تم تحديث بقية البيانات، لكن قائمة الشخصيات لم تتحدث: "+e.message,true);
+  }
+  if(!failed){$("connection").textContent="متصل بالخادم";$("connection").className="pill ok";}
+}
 $("loginForm").addEventListener("submit",async e=>{e.preventDefault();$("loginError").textContent="";const btn=e.submitter;btn.disabled=true;try{const d=await api("/api/admin/login",{method:"POST",body:{password:$("password").value},auth:false});adminToken=d.token||"";$("password").value="";dashboardView();await refreshAll();if(refreshTimer)clearInterval(refreshTimer);refreshTimer=setInterval(refreshAll,20000);}catch(err){$("loginError").textContent=err.message==="invalid_password"?"كلمة المرور غير صحيحة.":err.message;}finally{btn.disabled=false;}});
 $("logoutBtn").addEventListener("click",async()=>{try{await api("/api/admin/logout",{method:"POST"})}catch{}adminToken="";loginView();});
 $("refreshBtn").addEventListener("click",refreshAll);$("queueBtn").addEventListener("click",()=>loadQueue().catch(e=>notice(e.message,true)));$("eventsBtn").addEventListener("click",()=>loadEvents().catch(e=>notice(e.message,true)));
