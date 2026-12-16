@@ -13,6 +13,9 @@ export const DJ_LIBRARY_KEY = "rxdz:dj:library";
 export const DJ_CONTROL_KEY = "rxdz:dj:control";
 export const TIKTOK_USERNAME_KEY = "rxdz:tiktok:username";
 export const EVENTS_KEY = "rxdz:events:recent";
+export const ROBLOX_COMMANDS_KEY = "rxdz:roblox:commands";
+const ROBLOX_COMMAND_HISTORY = 100;
+const ROBLOX_SOUND_KEYS = new Set(["scan_start","scan_loop","scan_detect","scan_ok","scan_fail","weapon_shot","weapon_reload","reward_small","reward_big","reward_epic","punish_warn","punish_kill","punish_shatter","door_motor","door_clang","machine_whir","ui_tick","ui_ping","amb_bed","amb_drip"]);
 
 export const DEFAULT_NAMES = [
   "Builderman", "Guest", "Bacon", "Noob",
@@ -1160,6 +1163,116 @@ export function createRxdzApp(options) {
     } catch (error) {
       console.error("Could not update demo spotlight:", error);
       return res.status(500).json({ error: "spotlight_save_failed" });
+    }
+  });
+
+  // Authenticated Roblox command bridge. Commands are allow-listed; no arbitrary code or asset IDs.
+  app.post("/api/admin/roblox/commands", requireFrontend, requireAdmin, async (req, res) => {
+    try {
+      const type = String(req.body?.type || "");
+      const payload = req.body?.payload && typeof req.body.payload === "object" && !Array.isArray(req.body.payload)
+        ? req.body.payload : {};
+      const fail = (error) => res.status(400).json({ error });
+      switch (type) {
+        case "audio.play":
+          if (typeof payload.key !== "string" || !ROBLOX_SOUND_KEYS.has(payload.key)) return fail("invalid_sound_key");
+          break;
+        case "audio.volume":
+          if (!["sfx","ui","amb"].includes(payload.group) || !Number.isFinite(Number(payload.volume)) || Number(payload.volume) < 0 || Number(payload.volume) > 1) return fail("invalid_audio_volume");
+          payload.volume = Number(payload.volume);
+          break;
+        case "viewer.rig":
+          if (!["R6","R15","MIXED"].includes(payload.mode)) return fail("invalid_viewer_rig");
+          break;
+        case "viewer.dance":
+          if (typeof payload.playing !== "boolean") return fail("invalid_dance_state");
+          if (payload.playing && (!/^\\d{1,24}$/.test(String(payload.animationId || "")) || Number(payload.animationId) <= 0)) return fail("invalid_animation_id");
+          if (payload.playing) payload.animationId = String(payload.animationId);
+          else delete payload.animationId;
+          break;
+        case "character.highlight":
+          if (!["teal","gold","red","purple"].includes(payload.color) || !Number.isFinite(Number(payload.durationSeconds)) || Number(payload.durationSeconds) < 1 || Number(payload.durationSeconds) > 30) return fail("invalid_character_highlight");
+          payload.durationSeconds = Number(payload.durationSeconds);
+          break;
+        case "character.clearHighlight":
+          break;
+        case "event.trigger":
+          if (!["celebrate","warning","scan"].includes(payload.name)) return fail("invalid_event_name");
+          break;
+        case "profile.apply":
+          if (!["balanced","cinematic","arcade"].includes(payload.name)) return fail("invalid_profile");
+          break;
+        default:
+          return fail("unsupported_command_type");
+      }
+      const command = {
+        id: crypto.randomUUID(),
+        type,
+        payload,
+        createdAt: new Date().toISOString(),
+        createdAtMs: Date.now(),
+      };
+      await redis.lpush(ROBLOX_COMMANDS_KEY, JSON.stringify(command));
+      await redis.ltrim(ROBLOX_COMMANDS_KEY, 0, ROBLOX_COMMAND_HISTORY - 1);
+      res.status(202).json({ ok: true, command });
+    } catch (error) {
+      console.error("Could not enqueue Roblox command:", error);
+      res.status(500).json({ error: "roblox_command_enqueue_failed" });
+    }
+  });
+
+  app.get("/api/admin/roblox/commands", requireFrontend, requireAdmin, async (req, res) => {
+    try {
+      const parsed = Number.parseInt(String(req.query.limit ?? "30"), 10);
+      const limit = Number.isFinite(parsed) ? Math.min(Math.max(parsed, 1), 100) : 30;
+      const raw = await redis.lrange(ROBLOX_COMMANDS_KEY, 0, limit - 1);
+      const commands = [];
+      for (const item of (Array.isArray(raw) ? raw : [])) {
+        const command = typeof item === "string" ? JSON.parse(item) : item;
+        const resultRaw = await redis.get("rxdz:roblox:command:result:" + command.id).catch(() => null);
+        const result = resultRaw ? (typeof resultRaw === "string" ? JSON.parse(resultRaw) : resultRaw) : null;
+        commands.push({ ...command, result });
+      }
+      res.json({ commands });
+    } catch (error) {
+      console.error("Could not read Roblox command history:", error);
+      res.status(500).json({ error: "roblox_command_history_failed" });
+    }
+  });
+
+  app.get("/api/roblox/commands/pull", requireRobloxKey, async (req, res) => {
+    try {
+      const after = Math.max(0, Number(req.query.after) || 0);
+      const raw = await redis.lrange(ROBLOX_COMMANDS_KEY, 0, ROBLOX_COMMAND_HISTORY - 1);
+      const commands = (Array.isArray(raw) ? raw : [])
+        .map((item) => typeof item === "string" ? JSON.parse(item) : item)
+        .filter((command) => Number(command.createdAtMs) > after)
+        .sort((a, b) => Number(a.createdAtMs) - Number(b.createdAtMs));
+      res.json({ ok: true, serverTimeMs: Date.now(), commands });
+    } catch (error) {
+      console.error("Could not pull Roblox commands:", error);
+      res.status(500).json({ error: "roblox_command_pull_failed" });
+    }
+  });
+
+  app.post("/api/roblox/commands/:id/ack", requireRobloxKey, async (req, res) => {
+    const id = String(req.params.id || "");
+    const status = String(req.body?.status || "");
+    if (!/^[a-f0-9-]{36}$/i.test(id) || !["executed","failed"].includes(status)) {
+      return res.status(400).json({ error: "invalid_command_ack" });
+    }
+    const result = {
+      id,
+      status,
+      message: String(req.body?.message || "").slice(0, 240),
+      executedAt: new Date().toISOString(),
+    };
+    try {
+      await redis.set("rxdz:roblox:command:result:" + id, JSON.stringify(result), { ex: 86400 });
+      res.json({ ok: true, result });
+    } catch (error) {
+      console.error("Could not acknowledge Roblox command:", error);
+      res.status(500).json({ error: "roblox_command_ack_failed" });
     }
   });
 
