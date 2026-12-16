@@ -114,6 +114,15 @@ $("triggerRobloxEffectBtn").addEventListener("click",()=>{
   if(target==="none"){notice("اختر شخصية أو جميع الشخصيات لتشغيل المؤثر.",true);return;}
   sendRobloxCommand("effect.trigger",{effect:$("robloxEffect").value,target});
 });
+function setCharacterSpotlight(enabled){
+  const target=selectedRobloxTarget();
+  if(target==="none"||target==="all"){notice("اختر شخصية واحدة فقط للتحكم بكشافها.",true);return;}
+  sendRobloxCommand("character.spotlight",{target,enabled,brightness:Number($("spotlightBrightness").value),range:Number($("spotlightRange").value)});
+}
+$("spotlightBrightness").addEventListener("input",()=>{$("spotlightBrightnessValue").textContent=$("spotlightBrightness").value;});
+$("spotlightRange").addEventListener("input",()=>{$("spotlightRangeValue").textContent=$("spotlightRange").value;});
+$("spotlightOnBtn").addEventListener("click",()=>setCharacterSpotlight(true));
+$("spotlightOffBtn").addEventListener("click",()=>setCharacterSpotlight(false));
 $("refreshRobloxCommandsBtn").addEventListener("click",()=>loadRobloxCommands().catch(e=>notice(e.message,true)));
 $("refreshRobloxRosterBtn").addEventListener("click",()=>loadRobloxRoster().catch(e=>notice(e.message,true)));
 $("openDoorBtn").addEventListener("click",()=>sendRobloxCommand("door.set",{open:true}));
