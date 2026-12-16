@@ -1184,7 +1184,7 @@ export function createRxdzApp(options) {
         expiresAt: now + 120000,
       };
       await redis.lpush(ROBLOX_COMMANDS_KEY, JSON.stringify(entry));
-      await redis.ltrim(ROBlOX_COMMANDS_KEY, 0, 99);
+      await redis.ltrim(ROBLOX_COMMANDS_KEY, 0, 99);
       return res.status(202).json({ ok: true, command: entry });
     } catch (error) {
       console.error("Could not enqueue Roblox command:", error);
@@ -1196,7 +1196,7 @@ export function createRxdzApp(options) {
     try {
       const parsed = Number.parseInt(String(req.query.limit || "20"), 10);
       const limit = Number.isFinite(parsed) ? Math.min(Math.max(parsed, 1), 50) : 20;
-      const raw = await redis.lrange(ROBlOX_COMMANDS_KEY, 0, limit - 1);
+      const raw = await redis.lrange(ROBLOX_COMMANDS_KEY, 0, limit - 1);
       const commands = (Array.isArray(raw) ? raw : []).map((item) => typeof item === "string" ? JSON.parse(item) : item);
       const resultsRaw = await redis.get(ROBLOX_COMMAND_RESULTS_KEY);
       const results = resultsRaw ? (typeof resultsRaw === "string" ? JSON.parse(resultsRaw) : resultsRaw) : [];
@@ -1211,7 +1211,7 @@ export function createRxdzApp(options) {
     try {
       const parsed = Number.parseInt(String(req.query.limit || "5"), 10);
       const limit = Number.isFinite(parsed) ? Math.min(Math.max(parsed, 1), 10) : 5;
-      const raw = await redis.lrange(ROBlOX_COMMANDS_KEY, 0, 99);
+      const raw = await redis.lrange(ROBLOX_COMMANDS_KEY, 0, 99);
       const now = Date.now();
       const commands = [];
       for (const item of (Array.isArray(raw) ? raw : [])) {
@@ -1235,24 +1235,24 @@ export function createRxdzApp(options) {
       if (!/^[0-9a-f-]{36}$/i.test(commandId) || !["completed", "failed"].includes(status)) {
         return res.status(400).json({ error: "invalid_command_ack" });
       }
-      const raw = await redis.lrange(ROBlOX_COMMANDS_KEY, 0, 99);
+      const raw = await redis.lrange(ROBLOX_COMMANDS_KEY, 0, 99);
       const match = (Array.isArray(raw) ? raw : []).find((item) => {
         const parsed = typeof item === "string" ? JSON.parse(item) : item;
         return parsed?.id === commandId;
       });
       if (!match) return res.status(404).json({ error: "command_not_found_or_already_acknowledged" });
       const serialized = typeof match === "string" ? match : JSON.stringify(match);
-      await redis.lrem(ROBlOX_COMMANDS_KEY, 1, serialized);
+      await redis.lrem(ROBLOX_COMMANDS_KEY, 1, serialized);
       const result = {
         commandId,
         status,
         message: String(req.body?.message || "").slice(0, 240),
         completedAt: new Date().toISOString(),
       };
-      const stored = await redis.get(ROBlOX_COMMAND_RESULTS_KEY);
+      const stored = await redis.get(ROBLOX_COMMAND_RESULTS_KEY);
       const history = stored ? (typeof stored === "string" ? JSON.parse(stored) : stored) : [];
       const nextHistory = [result, ...(Array.isArray(history) ? history : [])].slice(0, 100);
-      await redis.set(ROBlOX_COMMAND_RESULTS_KEY, JSON.stringify(nextHistory));
+      await redis.set(ROBLOX_COMMAND_RESULTS_KEY, JSON.stringify(nextHistory));
       return res.json({ ok: true, result });
     } catch (error) {
       console.error("Roblox command acknowledgement failed:", error);
