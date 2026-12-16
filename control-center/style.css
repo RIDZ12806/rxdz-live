@@ -164,3 +164,81 @@ footer{padding-bottom:26px}
 .selected-character strong{font-size:16px;margin:3px 0;overflow-wrap:anywhere}
 .selected-character div>span{font-size:11px;color:#a8bed2}
 @media(max-width:760px){.hub-grid{grid-template-columns:1fr}.hub-column{padding:10px}.picker-list{max-height:190px}.selected-character{padding:12px}.selected-character strong{font-size:14px}}
+
+
+/* RXDZ LIVE — Operations Console v3 */
+:root{
+ --bg:#050912;--panel:#0d1726;--panel2:#0a1220;--line:rgba(133,164,201,.17);
+ --text:#edf6ff;--muted:#91a5bd;--cyan:#51e2ef;--blue:#398bff;--violet:#8d79ff;
+ --surface:rgba(10,19,33,.88);--glow:rgba(43,185,225,.12)
+}
+body{
+ background:
+ radial-gradient(ellipse at 92% 0%,rgba(35,128,171,.18),transparent 30%),
+ radial-gradient(ellipse at 0% 40%,rgba(93,78,180,.09),transparent 35%),
+ linear-gradient(180deg,#070d18 0%,#050912 100%);
+}
+.shell{max-width:1320px;padding-inline:26px}
+.topbar{height:82px;border-bottom-color:rgba(126,161,199,.14);backdrop-filter:blur(16px)}
+.brand-mark{width:46px;height:46px;border-radius:14px;border:1px solid rgba(81,226,239,.45);background:linear-gradient(145deg,#102b40,#11182d);box-shadow:0 0 30px rgba(38,194,225,.12),inset 0 1px 0 #ffffff18}
+.brand b{font-size:15px;letter-spacing:2px}.brand small{letter-spacing:2.5px}
+main{padding-top:30px}
+.welcome{align-items:flex-end;margin:12px 0 24px}
+.welcome h1{font-size:clamp(28px,4vw,40px);letter-spacing:-.7px}
+.welcome .eyebrow{font-size:10px;letter-spacing:3px}
+.welcome button{min-width:148px}
+.panel{border-radius:20px;border-color:rgba(128,165,204,.16);background:linear-gradient(145deg,rgba(15,27,45,.96),rgba(8,16,29,.98));box-shadow:0 18px 50px rgba(0,0,0,.2),inset 0 1px 0 rgba(255,255,255,.025)}
+.stat{padding:20px 21px;border-radius:18px;background:linear-gradient(150deg,rgba(17,31,51,.96),rgba(9,18,31,.96))}
+.stat span{font-size:12px;letter-spacing:.1px}.stat strong{font-size:29px;font-weight:700;letter-spacing:-.5px}
+.stat:after{height:1px;opacity:.8;background:linear-gradient(90deg,transparent,rgba(81,226,239,.5),rgba(141,121,255,.3),transparent)}
+.tabs{position:sticky;top:8px;z-index:10;display:flex;gap:7px;padding:7px;margin:20px 0 17px;border-radius:16px;background:rgba(7,14,25,.88);border:1px solid rgba(128,165,204,.16);box-shadow:0 10px 30px rgba(0,0,0,.2);backdrop-filter:blur(18px)}
+.tab{flex:1;min-width:0;border-radius:11px;min-height:48px;color:#a8bbd1;font-weight:600;background:transparent;border:1px solid transparent}
+.tab.active{color:#eaffff;border-color:rgba(81,226,239,.3);background:linear-gradient(120deg,rgba(29,150,181,.23),rgba(71,100,196,.2));box-shadow:inset 0 1px 0 rgba(255,255,255,.04),0 4px 18px rgba(26,153,187,.08)}
+.section{padding:24px;margin-bottom:16px}
+.section-head{margin-bottom:19px}
+.section-head h2{font-size:21px;font-weight:700;letter-spacing:-.2px}
+.eyebrow{font-size:9px;letter-spacing:2.5px;color:#63e4f0}
+label{color:#c7d7e9;font-weight:600}
+input,select,textarea{background:rgba(5,12,22,.86);border:1px solid rgba(126,161,199,.2);border-radius:12px;transition:border-color .18s,box-shadow .18s}
+input:focus,select:focus,textarea:focus{border-color:rgba(81,226,239,.75);box-shadow:0 0 0 3px rgba(81,226,239,.1)}
+button{border-radius:12px;font-weight:600;transition:transform .16s,border-color .16s,filter .16s,background .16s}
+button:not(:disabled):active{transform:translateY(1px) scale(.99)}
+.primary{background:linear-gradient(115deg,#087fa9,#286be1 72%,#6556ca);box-shadow:0 8px 22px rgba(35,119,218,.17)}
+.secondary{background:rgba(26,45,68,.78);border:1px solid rgba(126,161,199,.2)}
+.ghost{background:rgba(8,17,30,.6);border:1px solid rgba(126,161,199,.2)}
+.danger-outline{border-radius:12px}
+.notice{border-radius:13px;padding:13px 16px}
+.item{border-radius:13px;background:rgba(5,13,24,.7);border-color:rgba(126,161,199,.14)}
+.character-hub{border-color:rgba(81,226,239,.26);background:linear-gradient(145deg,rgba(12,30,47,.98),rgba(8,16,29,.99))}
+.hub-column{background:rgba(4,10,19,.5);border-color:rgba(126,161,199,.14);border-radius:15px}
+.picker-card,.picker-button{background:rgba(9,19,33,.92);border-color:rgba(126,161,199,.14);border-radius:12px;min-height:58px}
+.picker-card.selected{background:linear-gradient(110deg,rgba(20,126,150,.22),rgba(45,76,151,.17));border-color:rgba(81,226,239,.65)}
+.selected-character{background:linear-gradient(110deg,rgba(27,139,164,.13),rgba(88,77,160,.12));border-color:rgba(81,226,239,.22);border-radius:15px}
+.command-deck{border-color:rgba(81,226,239,.24)}
+.control-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.control-tile{min-width:0;padding:16px;border:1px solid rgba(126,161,199,.16);border-radius:15px;background:rgba(4,11,20,.48)}
+.control-tile>b,.control-tile>small{display:block}
+.control-tile>b{font-size:15px}.control-tile>small{margin-top:4px;color:var(--muted);font-size:11px;line-height:1.6}
+.control-tile .actions{margin-top:12px}
+.control-tile .actions button{flex:1}
+.selected-character{align-items:flex-start}
+.selected-character div{min-width:0;flex:1}
+.selected-character #robloxRosterState{margin:5px 0}
+.selected-character label{margin-top:10px}
+.selected-character select{max-width:380px}
+footer{letter-spacing:1.7px}
+.login-card{border-radius:22px;padding:38px;background:linear-gradient(145deg,rgba(17,31,51,.98),rgba(8,16,29,.99))}
+@media(max-width:760px){
+ .shell{padding-inline:13px}.topbar{height:68px}.brand-mark{width:39px;height:39px}
+ main{padding-top:18px}.welcome{align-items:stretch;margin:8px 0 16px}.welcome h1{font-size:27px}
+ .stats{gap:9px}.stat{padding:14px;border-radius:15px}.stat strong{font-size:23px}
+ .tabs{top:4px;gap:4px;padding:4px;border-radius:13px;margin:12px 0}
+ .tab{font-size:12px;min-height:44px;padding:7px 4px}
+ .section{padding:16px;border-radius:16px;margin-bottom:11px}
+ .section-head h2{font-size:18px}.hub-grid{gap:9px}
+ .control-grid{grid-template-columns:1fr;gap:9px}
+ .control-tile{padding:13px}.control-tile .actions{display:flex}
+ .selected-character{gap:8px;padding:12px}.selected-character select{max-width:100%}
+ .login-card{padding:25px}
+}
+@media(max-width:360px){.shell{padding-inline:9px}.tab{font-size:10px}.control-tile .actions button{font-size:12px;padding:8px 6px}}

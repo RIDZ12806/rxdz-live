@@ -145,6 +145,16 @@ $("triggerRobloxEffectBtn").addEventListener("click",()=>{
   if(target!=="all"&&selectedCharacter?.status!=="live"){notice("انتظر حتى تدخل الشخصية إلى الخريطة.",true);return;}
   sendRobloxCommand("effect.trigger",{effect:$("robloxEffect").value,target});
 });
+function setCharacterFrozen(frozen){
+  const target=selectedRobloxTarget();
+  if(target==="none"||target==="all"||selectedCharacter?.status!=="live"){
+    notice("اختر شخصية واحدة موجودة داخل الخريطة أولاً.",true);
+    return;
+  }
+  sendRobloxCommand("character.freeze",{target,frozen});
+}
+$("freezeSelectedCharacterBtn").addEventListener("click",()=>setCharacterFrozen(true));
+$("unfreezeSelectedCharacterBtn").addEventListener("click",()=>setCharacterFrozen(false));
 function setCharacterSpotlight(enabled){
   const target=selectedRobloxTarget();
   if(target==="none"||target==="all"){notice("اختر شخصية واحدة فقط للتحكم بكشافها.",true);return;}if(selectedCharacter?.status!=="live"){notice("انتظر حتى تظهر الشخصية داخل الخريطة.",true);return;}
@@ -155,7 +165,7 @@ $("spotlightRange").addEventListener("input",()=>{$("spotlightRangeValue").textC
 $("spotlightOnBtn").addEventListener("click",()=>setCharacterSpotlight(true));
 $("spotlightOffBtn").addEventListener("click",()=>setCharacterSpotlight(false));
 $("refreshRobloxCommandsBtn").addEventListener("click",()=>loadRobloxCommands().catch(e=>notice(e.message,true)));
-$("refreshRobloxRosterBtn").addEventListener("click",()=>loadRobloxRoster().catch(e=>notice(e.message,true)));
+
 $("refreshCharacterHubBtn").addEventListener("click",()=>Promise.all([loadQueue(),loadRobloxRoster(),loadDemo()]).then(()=>notice("تم تحديث قوائم الشخصيات.")).catch(e=>notice(e.message,true)));
 $("openDoorBtn").addEventListener("click",()=>sendRobloxCommand("door.set",{open:true}));
 $("closeDoorBtn").addEventListener("click",()=>sendRobloxCommand("door.set",{open:false}));
