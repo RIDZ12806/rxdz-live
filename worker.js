@@ -6,6 +6,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createAvatarService } from "./avatar.mjs";
+import { validateRobloxCommand } from "./roblox-commands.mjs";
 
 export const QUEUE_KEY = "rxdz:queue";
 export const DEMO_CONFIG_KEY = "rxdz:demo:config";
@@ -13,6 +14,9 @@ export const DJ_LIBRARY_KEY = "rxdz:dj:library";
 export const DJ_CONTROL_KEY = "rxdz:dj:control";
 export const TIKTOK_USERNAME_KEY = "rxdz:tiktok:username";
 export const EVENTS_KEY = "rxdz:events:recent";
+export const ROBLOX_COMMANDS_KEY = "rxdz:roblox:commands";
+export const ROBLOX_COMMAND_RESULTS_KEY = "rxdz:roblox:command:results";
+
 
 export const DEFAULT_NAMES = [
   "Builderman", "Guest", "Bacon", "Noob",
@@ -1160,6 +1164,99 @@ export function createRxdzApp(options) {
     } catch (error) {
       console.error("Could not update demo spotlight:", error);
       return res.status(500).json({ error: "spotlight_save_failed" });
+    }
+  });
+
+
+  // Authenticated command queue for the Roblox server bridge.
+  // Commands stay queued until Roblox acknowledges them; legacy polling APIs remain unchanged.
+  app.post("/api/admin/roblox/commands", requireFrontend, requireAdmin, async (req, res) => {
+    try {
+      const command = validateRobloxCommand(req.body || {});
+      if (!command.ok) return res.status(400).json({ error: "invalid_roblox_command", detail: command.error });
+      const now = Date.now();
+      const entry = {
+        id: crypto.randomUUID(),
+        type: command.value.type,
+        payload: command.value.payload,
+        status: "pending",
+        createdAt: new Date(now).toISOString(),
+        expiresAt: now + 120000,
+      };
+      await redis.lpush(ROBLOX_COMMANDS_KEY, JSON.stringify(entry));
+      await redis.ltrim(ROBLOX_COMMANDS_KEY, 0, 99);
+      return res.status(202).json({ ok: true, command: entry });
+    } catch (error) {
+      console.error("Could not enqueue Roblox command:", error);
+      return res.status(500).json({ error: "roblox_command_enqueue_failed" });
+    }
+  });
+
+  app.get("/api/admin/roblox/commands", requireFrontend, requireAdmin, async (req, res) => {
+    try {
+      const parsed = Number.parseInt(String(req.query.limit || "20"), 10);
+      const limit = Number.isFinite(parsed) ? Math.min(Math.max(parsed, 1), 50) : 20;
+      const raw = await redis.lrange(ROBLOX_COMMANDS_KEY, 0, limit - 1);
+      const commands = (Array.isArray(raw) ? raw : []).map((item) => typeof item === "string" ? JSON.parse(item) : item);
+      const resultsRaw = await redis.get(ROBLOX_COMMAND_RESULTS_KEY);
+      const results = resultsRaw ? (typeof resultsRaw === "string" ? JSON.parse(resultsRaw) : resultsRaw) : [];
+      return res.json({ ok: true, commands, results: Array.isArray(results) ? results.slice(0, 30) : [] });
+    } catch (error) {
+      console.error("Could not read Roblox commands:", error);
+      return res.status(500).json({ error: "roblox_commands_read_failed" });
+    }
+  });
+
+  app.get("/api/roblox/commands", requireRobloxKey, async (req, res) => {
+    try {
+      const parsed = Number.parseInt(String(req.query.limit || "5"), 10);
+      const limit = Number.isFinite(parsed) ? Math.min(Math.max(parsed, 1), 10) : 5;
+      const raw = await redis.lrange(ROBLOX_COMMANDS_KEY, 0, 99);
+      const now = Date.now();
+      const commands = [];
+      for (const item of (Array.isArray(raw) ? raw : [])) {
+        const entry = typeof item === "string" ? JSON.parse(item) : item;
+        if (entry?.status === "pending" && Number(entry.expiresAt) > now) {
+          commands.push(entry);
+          if (commands.length >= limit) break;
+        }
+      }
+      return res.json({ ok: true, commands, serverTime: new Date(now).toISOString() });
+    } catch (error) {
+      console.error("Roblox command pull failed:", error);
+      return res.status(500).json({ error: "roblox_commands_pull_failed" });
+    }
+  });
+
+  app.post("/api/roblox/commands/ack", requireRobloxKey, async (req, res) => {
+    try {
+      const commandId = String(req.body?.commandId || "");
+      const status = String(req.body?.status || "");
+      if (!/^[0-9a-f-]{36}$/i.test(commandId) || !["completed", "failed"].includes(status)) {
+        return res.status(400).json({ error: "invalid_command_ack" });
+      }
+      const raw = await redis.lrange(ROBLOX_COMMANDS_KEY, 0, 99);
+      const match = (Array.isArray(raw) ? raw : []).find((item) => {
+        const parsed = typeof item === "string" ? JSON.parse(item) : item;
+        return parsed?.id === commandId;
+      });
+      if (!match) return res.status(404).json({ error: "command_not_found_or_already_acknowledged" });
+      const serialized = typeof match === "string" ? match : JSON.stringify(match);
+      await redis.lrem(ROBLOX_COMMANDS_KEY, 1, serialized);
+      const result = {
+        commandId,
+        status,
+        message: String(req.body?.message || "").slice(0, 240),
+        completedAt: new Date().toISOString(),
+      };
+      const stored = await redis.get(ROBLOX_COMMAND_RESULTS_KEY);
+      const history = stored ? (typeof stored === "string" ? JSON.parse(stored) : stored) : [];
+      const nextHistory = [result, ...(Array.isArray(history) ? history : [])].slice(0, 100);
+      await redis.set(ROBLOX_COMMAND_RESULTS_KEY, JSON.stringify(nextHistory));
+      return res.json({ ok: true, result });
+    } catch (error) {
+      console.error("Roblox command acknowledgement failed:", error);
+      return res.status(500).json({ error: "roblox_command_ack_failed" });
     }
   });
 
