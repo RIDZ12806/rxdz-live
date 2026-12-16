@@ -2,6 +2,9 @@ const API = "https://rxdz-live-production-cf2fe2b0.up.railway.app";
 let adminToken = "";
 let djItems = [];
 let demoConfig = { enabled: false, names: [], ratings: {}, focusedUser: null };
+let liveCharacters = [];
+let queuedViewers = [];
+let selectedCharacter = null;
 let refreshTimer = null;
 const $ = (id) => document.getElementById(id);
 const show = (id, yes=true) => $(id).classList.toggle("hidden", !yes);
@@ -11,14 +14,14 @@ function statePill(el,state){el.textContent=state||"غير معروف";el.classN
 async function api(path,{method="GET",body,auth=true,raw=false,contentType}={}){const headers={};if(!raw)headers["Content-Type"]="application/json";if(contentType)headers["Content-Type"]=contentType;if(adminToken&&auth)headers.Authorization="Bearer "+adminToken;const res=await fetch(API+path,{method,headers,credentials:"include",body:body===undefined?undefined:raw?body:JSON.stringify(body)});let data={};try{data=await res.json()}catch{}if(!res.ok){const e=new Error(data.error||("http_"+res.status+" · "+path));e.status=res.status;e.path=path;throw e}return data;}
 function loginView(){show("loginView");show("dashboardView",false);show("logoutBtn",false);$("connection").textContent="غير متصل";$("connection").className="pill muted";if(refreshTimer)clearInterval(refreshTimer);}
 function dashboardView(){show("loginView",false);show("dashboardView");show("logoutBtn");$("connection").textContent="متصل بالخادم";$("connection").className="pill ok";}
-function renderQueue(items=[]){const root=$("queueList");if(!items.length){root.className="list empty";root.textContent="قائمة الانتظار فارغة.";return}root.className="list";root.innerHTML=items.map((x,i)=>'<div class="item"><div><b>'+safe(x.roblox||"بدون اسم")+'</b><small>@'+safe(x.tiktok||"unknown")+'</small></div><span class="muted">#'+(i+1)+'</span></div>').join("");}
+function renderQueue(items=[]){queuedViewers=items;const root=$("queueList");if(!items.length){root.className="list empty";root.textContent="قائمة الانتظار فارغة."; }else{root.className="list";root.innerHTML=items.map((x,i)=>'<button type="button" class="item picker-button" data-queue-user="'+safe(x.roblox||"")+'"><span><b>'+safe(x.roblox||"بدون اسم")+'</b><small>@'+safe(x.tiktok||"unknown")+'</small></span><span class="pill warn">انتظار · '+(i+1)+'</span></button>').join("");root.querySelectorAll("[data-queue-user]").forEach(b=>b.addEventListener("click",()=>selectCharacter(b.dataset.queueUser,b.dataset.queueUser,"waiting")));}renderCharacterHub();}
 function renderEvents(items=[]){const root=$("eventsList");if(!items.length){root.className="list empty";root.textContent="لا توجد أحداث مسجلة.";return}root.className="list";root.innerHTML=items.slice(0,12).map(x=>'<div class="item"><div><b>'+safe(x.tiktok||"TikTok")+'</b><small>'+safe(x.comment||x.status||"event")+'</small></div><span class="pill '+(x.status==="queued"?"ok":"muted")+'">'+safe(x.status||"event")+'</span></div>').join("");}
 async function loadStatus(){const d=await api("/api/admin/status");const t=d.tiktok||{};$("tiktokState").textContent=t.state||"—";$("tiktokUser").textContent="@"+(t.username||"—");$("queueCount").textContent=d.queue?.count??0;$("djCount").textContent=d.dj?.count??0;$("djState").textContent=d.dj?.playing?"يعمل الآن":"متوقف";$("demoState").textContent=d.demo?.enabled?"مفعّل":"متوقف";$("serverTime").textContent=d.serverTime?new Date(d.serverTime).toLocaleTimeString("ar",{hour:"2-digit",minute:"2-digit"}):"—";$("tiktokDetails").textContent=t.lastError?"آخر خطأ: "+t.lastError:"آخر تحديث: "+(t.lastEventAt?new Date(t.lastEventAt).toLocaleString("ar"):"لا توجد أحداث بعد");statePill($("liveBadge"),t.state);statePill($("djBadge"),d.dj?.playing?"connected":"disconnected");}
 async function loadQueue(){const d=await api("/api/admin/queue?limit=50");renderQueue(d.viewers||[]);$("queueCount").textContent=(d.viewers||[]).length;}
 async function loadEvents(){const d=await api("/api/admin/events?limit=30");renderEvents(d.events||[]);}
 function renderDJ(){const root=$("djLibraryList");if(!djItems.length){root.className="list empty";root.textContent="لا توجد رقصات في المكتبة.";return}root.className="list";root.innerHTML=djItems.map((x,i)=>'<div class="item"><div><b>'+safe(x.name)+'</b><small>Animation: '+safe(x.animationId||"—")+' · '+safe(x.audioName||x.audioFile||"لا يوجد صوت")+'</small></div><button class="danger-outline compact" data-delete-dj="'+i+'">حذف</button></div>').join("");root.querySelectorAll("[data-delete-dj]").forEach(b=>b.addEventListener("click",()=>deleteDance(Number(b.dataset.deleteDj))));const sel=$("danceSelect"),current=sel.value;sel.innerHTML='<option value="">اختر رقصة</option>'+djItems.map(x=>'<option value="'+safe(x.id)+'">'+safe(x.name)+'</option>').join("");if(djItems.some(x=>x.id===current))sel.value=current;}
 async function loadDJ(){const d=await api("/api/admin/dj");djItems=Array.isArray(d.items)?d.items:[];const c=d.control||{};$("volumeRange").value=Math.round((c.volume??.85)*100);$("volumeValue").textContent=$("volumeRange").value+"%";statePill($("djBadge"),c.playing?"connected":"disconnected");renderDJ();}
-async function loadDemo(){demoConfig=await api("/api/admin/config");$("demoEnabled").checked=!!demoConfig.enabled;$("demoNames").value=(demoConfig.names||[]).join("\n");$("focusedUser").value=demoConfig.focusedUser||"";$("ratingTarget").value="";$("ratingPercent").value="";$("ratingSummary").textContent=Object.keys(demoConfig.ratings||{}).length+" لاعب لديه تقييم محفوظ.";}
+async function loadDemo(){demoConfig=await api("/api/admin/config");$("demoEnabled").checked=!!demoConfig.enabled;$("demoNames").value=(demoConfig.names||[]).join("\n");$("focusedUser").value=demoConfig.focusedUser||"";$("ratingTarget").value="";$("ratingPercent").value="";$("ratingSummary").textContent=Object.keys(demoConfig.ratings||{}).length+" لاعب لديه تقييم محفوظ.";renderCharacterHub();}
 async function refreshAll(){
   const tasks=[loadStatus(),loadQueue(),loadEvents(),loadDJ(),loadDemo(),loadRobloxCommands()];
   const results=await Promise.allSettled(tasks);
@@ -55,22 +58,48 @@ $("saveDemoBtn").addEventListener("click",async()=>{const names=$("demoNames").v
 $("saveRatingBtn").addEventListener("click",async()=>{const target=$("ratingTarget").value.trim(),raw=$("ratingPercent").value;if(!target||!/^[A-Za-z0-9_]{3,20}$/.test(target)){notice("أدخل اسم Roblox صالحاً.",true);return}if(raw!==""&&(!Number.isFinite(Number(raw))||Number(raw)<0||Number(raw)>100)){notice("التقييم يجب أن يكون بين 0 و100.",true);return}try{const d=await api("/api/admin/demo/spotlight",{method:"PUT",body:{ratingTarget:target,ratingPercent:raw===""?null:Number(raw)}});demoConfig.ratings=d.ratings||{};$("ratingSummary").textContent=Object.keys(demoConfig.ratings).length+" لاعب لديه تقييم محفوظ.";notice(raw===""?"تم حذف تقييم اللاعب.":"تم حفظ تقييم اللاعب.");}catch(e){notice("تعذر حفظ التقييم: "+e.message,true)}});
 async function loadRobloxRoster(){
   const d=await api("/api/admin/roblox/characters");
+  liveCharacters=Array.isArray(d.characters)?d.characters:[];
   const sel=$("robloxTargetSelect"), current=sel.value;
   sel.innerHTML='<option value="none">بدون شخصية (اختبار البيئة)</option><option value="all">جميع الشخصيات</option>';
-  (d.characters||[]).forEach(x=>{
-    const option=document.createElement("option");
-    option.value=x.username;
-    option.textContent=(x.displayName||x.username)+" (@"+x.username+")";
-    sel.appendChild(option);
+  [...liveCharacters,...(demoConfig.names||[]).map(username=>({username,displayName:username,demo:true}))].forEach(x=>{
+    if([...sel.options].some(o=>o.value===x.username))return;
+    const option=document.createElement("option");option.value=x.username;
+    option.textContent=(x.displayName||x.username)+" (@"+x.username+")"+(x.demo?" · Demo":"");sel.appendChild(option);
   });
   if([...sel.options].some(x=>x.value===current))sel.value=current;
   $("robloxRosterState").textContent=d.online
-    ? "الخريطة متصلة — "+(d.characters||[]).length+" شخصية موجودة حالياً."
+    ? "الخريطة متصلة — "+liveCharacters.length+" شخصية موجودة حالياً."
     : "لا يوجد تحديث حديث من خادم Roblox. افتح الخريطة وانتظر اتصالها.";
+  renderCharacterHub();
 }
-function selectedRobloxTarget(){
-  return $("robloxTargetSelect").value||"none";
+function selectCharacter(username,displayName,status){
+  if(!username)return;
+  selectedCharacter={username,displayName:displayName||username,status};
+  const sel=$("robloxTargetSelect");
+  if(![...sel.options].some(o=>o.value===username)){const o=document.createElement("option");o.value=username;o.textContent=(displayName||username)+" (@"+username+")";sel.appendChild(o);}
+  sel.value=username;
+  $("selectedCharacterLabel").textContent=(displayName||username)+" (@"+username+")";
+  $("selectedCharacterState").textContent=status==="live"?"متصلة داخل الخريطة — يمكن إرسال الأوامر الآن.":status==="waiting"?"في قائمة الانتظار — انتظر حتى تظهر في الخريطة قبل تنفيذ الأوامر.":"اسم Demo — لا يمكن التحكم به حتى يظهر في الخريطة.";
+  const live=status==="live";$("selectedCharacterBadge").textContent=live?"متصلة":status==="waiting"?"في الانتظار":"Demo";
+  $("selectedCharacterBadge").className="pill "+(live?"ok":"warn");
+  renderCharacterHub();
 }
+function renderPicker(rootId,items,status){
+  const root=$(rootId);if(!root)return;
+  if(!items.length){root.className="picker-list empty";root.textContent=status==="live"?"لا توجد شخصيات داخل الخريطة.":status==="waiting"?"قائمة الانتظار فارغة.":"لا توجد أسماء Demo محفوظة.";return;}
+  root.className="picker-list";
+  root.innerHTML=items.map(x=>{const username=x.username||x.roblox||"",name=x.displayName||x.roblox||username;const active=selectedCharacter?.username===username;return '<button type="button" class="picker-card '+(active?"selected":"")+'" data-pick="'+safe(username)+'"><span class="avatar-dot">'+safe((name||"?").slice(0,1).toUpperCase())+'</span><span class="picker-meta"><b>'+safe(name)+'</b><small>'+(status==="live"?"داخل الخريطة":status==="waiting"?"@"+safe(x.tiktok||"TikTok")+" · ينتظر الدخول":"قائمة Demo")+'</small></span><span class="picker-state">'+(active?"محدد":"اختيار")+'</span></button>';}).join("");
+  root.querySelectorAll("[data-pick]").forEach(b=>b.addEventListener("click",()=>{const item=items.find(x=>(x.username||x.roblox)===b.dataset.pick);selectCharacter(b.dataset.pick,item?.displayName||item?.roblox||b.dataset.pick,status);}));
+}
+function renderCharacterHub(){
+  renderPicker("livePickerList",liveCharacters,"live");
+  renderPicker("queuePickerList",queuedViewers,"waiting");
+  renderPicker("demoPickerList",(demoConfig.names||[]).map(username=>({username,displayName:username})),"demo");
+  $("livePickerCount").textContent=liveCharacters.length;$("queuePickerCount").textContent=queuedViewers.length;$("demoPickerCount").textContent=(demoConfig.names||[]).length;
+  if(selectedCharacter){const live=liveCharacters.some(x=>x.username.toLowerCase()===selectedCharacter.username.toLowerCase());const queued=queuedViewers.some(x=>(x.roblox||"").toLowerCase()===selectedCharacter.username.toLowerCase());const demo=(demoConfig.names||[]).some(x=>x.toLowerCase()===selectedCharacter.username.toLowerCase());if(live)selectedCharacter.status="live";else if(queued)selectedCharacter.status="waiting";else if(demo)selectedCharacter.status="demo";selectCharacterStateOnly();}
+}
+function selectCharacterStateOnly(){const s=selectedCharacter.status;$("selectedCharacterState").textContent=s==="live"?"متصلة داخل الخريطة — يمكن إرسال الأوامر الآن.":s==="waiting"?"في قائمة الانتظار — انتظر حتى تظهر في الخريطة قبل تنفيذ الأوامر.":"اسم Demo — لا يمكن التحكم به حتى يظهر في الخريطة.";$("selectedCharacterBadge").textContent=s==="live"?"متصلة":s==="waiting"?"في الانتظار":"Demo";$("selectedCharacterBadge").className="pill "+(s==="live"?"ok":"warn");}
+function selectedRobloxTarget(){return selectedCharacter?.username||$("robloxTargetSelect").value||"none";}
 async function loadRobloxCommands(){
   const root=$("robloxCommandList");
   if(!root)return;
@@ -104,19 +133,21 @@ $("robloxDjPlayBtn").addEventListener("click",()=>{
 $("robloxDjStopBtn").addEventListener("click",()=>sendRobloxCommand("dj.stop",{}));
 function setRobloxVisibility(visible){
   const target=selectedRobloxTarget();
-  if(target==="none"){notice("اختر شخصية أو جميع الشخصيات أولاً.",true);return;}
+  if(target==="none"){notice("اختر شخصية أولاً.",true);return;}
+  if(target!=="all"&&selectedCharacter?.status!=="live"){notice("هذه الشخصية ليست داخل الخريطة بعد. ستظهر قابلة للتحكم عند دخولها.",true);return;}
   sendRobloxCommand("character.visibility",{target,visible});
 }
 $("showRobloxCharactersBtn").addEventListener("click",()=>setRobloxVisibility(true));
 $("hideRobloxCharactersBtn").addEventListener("click",()=>setRobloxVisibility(false));
 $("triggerRobloxEffectBtn").addEventListener("click",()=>{
   const target=selectedRobloxTarget();
-  if(target==="none"){notice("اختر شخصية أو جميع الشخصيات لتشغيل المؤثر.",true);return;}
+  if(target==="none"){notice("اختر شخصية أولاً.",true);return;}
+  if(target!=="all"&&selectedCharacter?.status!=="live"){notice("انتظر حتى تدخل الشخصية إلى الخريطة.",true);return;}
   sendRobloxCommand("effect.trigger",{effect:$("robloxEffect").value,target});
 });
 function setCharacterSpotlight(enabled){
   const target=selectedRobloxTarget();
-  if(target==="none"||target==="all"){notice("اختر شخصية واحدة فقط للتحكم بكشافها.",true);return;}
+  if(target==="none"||target==="all"){notice("اختر شخصية واحدة فقط للتحكم بكشافها.",true);return;}if(selectedCharacter?.status!=="live"){notice("انتظر حتى تظهر الشخصية داخل الخريطة.",true);return;}
   sendRobloxCommand("character.spotlight",{target,enabled,brightness:Number($("spotlightBrightness").value),range:Number($("spotlightRange").value)});
 }
 $("spotlightBrightness").addEventListener("input",()=>{$("spotlightBrightnessValue").textContent=$("spotlightBrightness").value;});
@@ -125,6 +156,7 @@ $("spotlightOnBtn").addEventListener("click",()=>setCharacterSpotlight(true));
 $("spotlightOffBtn").addEventListener("click",()=>setCharacterSpotlight(false));
 $("refreshRobloxCommandsBtn").addEventListener("click",()=>loadRobloxCommands().catch(e=>notice(e.message,true)));
 $("refreshRobloxRosterBtn").addEventListener("click",()=>loadRobloxRoster().catch(e=>notice(e.message,true)));
+$("refreshCharacterHubBtn").addEventListener("click",()=>Promise.all([loadQueue(),loadRobloxRoster(),loadDemo()]).then(()=>notice("تم تحديث قوائم الشخصيات.")).catch(e=>notice(e.message,true)));
 $("openDoorBtn").addEventListener("click",()=>sendRobloxCommand("door.set",{open:true}));
 $("closeDoorBtn").addEventListener("click",()=>sendRobloxCommand("door.set",{open:false}));
 $("lightsOnBtn").addEventListener("click",()=>sendRobloxCommand("lights.set",{enabled:true}));
