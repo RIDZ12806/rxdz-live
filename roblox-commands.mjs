@@ -35,6 +35,33 @@ export function validateRobloxCommand(body) {
     if (!["scan", "spotlight", "confetti"].includes(effect)) return { ok: false, error: "effect_not_allowed" };
     return { ok: true, value: { type, payload: { effect } } };
   }
+  if (type === "door.set") {
+    if (typeof p.open !== "boolean") return { ok: false, error: "door_state_required" };
+    return { ok: true, value: { type, payload: { open: p.open } } };
+  }
+  if (type === "lights.set") {
+    if (typeof p.enabled !== "boolean") return { ok: false, error: "light_state_required" };
+    return { ok: true, value: { type, payload: { enabled: p.enabled } } };
+  }
+  if (type === "admission.config") {
+    const paused = typeof p.paused === "boolean" ? p.paused : false;
+    const batchSize = p.batchSize === undefined ? undefined : Number(p.batchSize);
+    if (batchSize !== undefined && (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > 4)) return { ok: false, error: "batch_size_invalid" };
+    return { ok: true, value: { type, payload: { paused, ...(batchSize === undefined ? {} : { batchSize }) } } };
+  }
+  if (type === "scanner.test") {
+    const target = String(p.target || "none");
+    if (target !== "none" && target !== "all" && !USERNAME.test(target)) return { ok: false, error: "scanner_target_invalid" };
+    const rating = p.rating === undefined ? 75 : Number(p.rating);
+    if (!Number.isInteger(rating) || rating < 0 || rating > 100) return { ok: false, error: "scanner_rating_invalid" };
+    return { ok: true, value: { type, payload: { target, rating } } };
+  }
+  if (type === "character.rating") {
+    const target = String(p.target || "");
+    const rating = Number(p.rating);
+    if (!USERNAME.test(target) || !Number.isInteger(rating) || rating < 0 || rating > 100) return { ok: false, error: "character_rating_invalid" };
+    return { ok: true, value: { type, payload: { target, rating } } };
+  }
   if (type === "profile.apply") {
     const profile = String(p.profile || "");
     if (!/^[A-Za-z0-9_-]{1,32}$/.test(profile)) return { ok: false, error: "profile_name_invalid" };
