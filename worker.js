@@ -16,6 +16,7 @@ export const TIKTOK_USERNAME_KEY = "rxdz:tiktok:username";
 export const EVENTS_KEY = "rxdz:events:recent";
 export const ROBLOX_COMMANDS_KEY = "rxdz:roblox:commands";
 export const ROBLOX_COMMAND_RESULTS_KEY = "rxdz:roblox:command:results";
+export const ROBLOX_CHARACTERS_KEY = "rxdz:roblox:characters";
 
 
 export const DEFAULT_NAMES = [
@@ -1204,6 +1205,35 @@ export function createRxdzApp(options) {
     } catch (error) {
       console.error("Could not read Roblox commands:", error);
       return res.status(500).json({ error: "roblox_commands_read_failed" });
+    }
+  });
+
+  app.post("/api/roblox/characters", requireRobloxKey, async (req, res) => {
+    try {
+      const raw = Array.isArray(req.body?.characters) ? req.body.characters : [];
+      const characters = raw.slice(0, 20).map((item) => ({
+        username: String(item?.username || "").trim(),
+        displayName: String(item?.displayName || item?.username || "").trim().slice(0, 40),
+        inLine: item?.inLine !== false,
+      })).filter((item) => /^[A-Za-z0-9_]{3,20}$/.test(item.username));
+      const snapshot = { characters, updatedAt: new Date().toISOString() };
+      await redis.set(ROBLOX_CHARACTERS_KEY, JSON.stringify(snapshot), { ex: 25 });
+      return res.json({ ok: true, count: characters.length });
+    } catch (error) {
+      console.error("Could not store Roblox character roster:", error);
+      return res.status(500).json({ error: "roblox_roster_store_failed" });
+    }
+  });
+
+  app.get("/api/admin/roblox/characters", requireFrontend, requireAdmin, async (req, res) => {
+    try {
+      const stored = await redis.get(ROBLOX_CHARACTERS_KEY);
+      const snapshot = stored ? (typeof stored === "string" ? JSON.parse(stored) : stored) : { characters: [], updatedAt: null };
+      const fresh = snapshot.updatedAt && Date.now() - Date.parse(snapshot.updatedAt) < 25000;
+      return res.json({ ok: true, online: Boolean(fresh), characters: fresh && Array.isArray(snapshot.characters) ? snapshot.characters : [], updatedAt: snapshot.updatedAt || null });
+    } catch (error) {
+      console.error("Could not read Roblox character roster:", error);
+      return res.status(500).json({ error: "roblox_roster_read_failed" });
     }
   });
 
