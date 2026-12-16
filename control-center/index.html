@@ -2,81 +2,194 @@
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#080d18"><title>RXDZ LIVE CONTROL CENTER</title>
+  <meta name="theme-color" content="#07080c"><title>RXDZ LIVE CONTROL CENTER</title>
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
-  <div class="shell">
-    <header class="topbar"><a class="brand" href="#"><span class="brand-mark">RX</span><span><b>RXDZ LIVE</b><small>CONTROL CENTER</small></span></a><div class="top-actions"><span id="connection" class="pill muted">غير متصل</span><button id="logoutBtn" class="ghost hidden">تسجيل الخروج</button></div></header>
-    <main>
-      <section id="loginView" class="login-wrap"><div class="login-card panel"><div class="eyebrow">SECURE ADMIN ACCESS</div><h1>مرحباً بعودتك</h1><p class="muted-text">سجّل الدخول للوصول إلى لوحة إدارة البث.</p><form id="loginForm"><label for="password">كلمة مرور الإدارة</label><input id="password" type="password" autocomplete="current-password" placeholder="أدخل كلمة المرور" required><button class="primary wide" type="submit">دخول آمن <span>↗</span></button></form><p id="loginError" class="error" role="alert"></p></div></section>
-      <section id="dashboardView" class="hidden">
-        <div class="welcome"><div><div class="eyebrow">LIVE OPERATIONS</div><h1>مركز التحكم</h1><p class="muted-text">مراقبة وإدارة RXDZ LIVE من مكان واحد.</p></div><button id="refreshBtn" class="secondary">↻ تحديث البيانات</button></div>
-        <div id="notice" class="notice hidden"></div>
-        <div class="stats">
-          <article class="stat panel"><span>حالة TikTok</span><strong id="tiktokState">—</strong><small id="tiktokUser">@—</small></article>
-          <article class="stat panel"><span>المشاهدون في الطابور</span><strong id="queueCount">—</strong><small>Queue</small></article>
-          <article class="stat panel"><span>مكتبة DJ</span><strong id="djCount">—</strong><small id="djState">متوقف</small></article>
-          <article class="stat panel"><span>وضع Demo</span><strong id="demoState">—</strong><small id="serverTime">—</small></article>
+<header class="top">
+  <div class="brand"><span class="mark">RX</span><div><b>RXDZ LIVE</b><small id="lastUpdate">—</small></div></div>
+  <div class="chips" id="chips"></div>
+  <button class="icon" id="langBtn">EN</button>
+</header>
+
+<section id="loginView" class="login hidden">
+  <form id="loginForm" class="card">
+    <div class="mark big">RX</div>
+    <h1 data-t="welcome"></h1>
+    <input id="password" type="password" autocomplete="current-password" data-ph="password" required>
+    <button class="btn primary" type="submit" data-t="login"></button>
+    <p id="loginError" class="err" role="alert"></p>
+  </form>
+</section>
+
+<div id="app" class="hidden">
+  <nav class="nav" id="nav">
+    <button data-tab="chars" class="on"><i>👥</i><span data-t="characters"></span></button>
+    <button data-tab="events"><i>⚡</i><span data-t="events"></span></button>
+    <button data-tab="dj"><i>🎧</i><span data-t="dj"></span></button>
+    <button data-tab="monitor"><i>📡</i><span data-t="monitor"></span></button>
+    <button data-tab="settings"><i>⚙️</i><span data-t="settings"></span></button>
+  </nav>
+  <main>
+    <div id="alert" class="alert hidden"></div>
+
+    <section data-panel="chars">
+      <div class="card">
+        <div class="seg" id="modeSeg">
+          <button data-mode="auto"><span data-t="automatic"></span></button>
+          <button data-mode="manual"><span data-t="manual"></span></button>
         </div>
-        <nav id="tabButtons" class="tabs" role="tablist" aria-label="أقسام لوحة التحكم"><button class="tab active" id="tab-overview" type="button" role="tab" aria-controls="panel-overview" aria-selected="true" data-tab="overview">نظرة عامة</button><button class="tab" id="tab-dj" type="button" role="tab" aria-controls="panel-dj" aria-selected="false" tabindex="-1" data-tab="dj">استوديو DJ</button><button class="tab" id="tab-demo" type="button" role="tab" aria-controls="panel-demo" aria-selected="false" tabindex="-1" data-tab="demo">إعدادات Demo</button><button class="tab" id="tab-roblox" type="button" role="tab" aria-controls="panel-roblox" aria-selected="false" tabindex="-1" data-tab="roblox">تحكم Roblox</button></nav>
-        <div id="panel-overview" data-panel="overview" class="tab-panel" role="tabpanel" aria-labelledby="tab-overview">
-          <div class="grid">
-            <section class="panel section"><div class="section-head"><div><div class="eyebrow">TIKTOK CONNECTION</div><h2>الاتصال بالبث</h2></div><span id="liveBadge" class="pill muted">—</span></div><p id="tiktokDetails" class="muted-text">بانتظار البيانات…</p><div class="actions"><button id="reconnectBtn" class="primary">إعادة الاتصال</button><button id="disconnectBtn" class="secondary">فصل الاتصال</button></div></section>
-            <section class="panel section"><div class="section-head"><div><div class="eyebrow">QUEUE MANAGEMENT</div><h2>قائمة الانتظار</h2></div><button id="queueBtn" class="ghost">تحديث</button></div><div id="queueList" class="list empty">لا توجد بيانات بعد.</div><button id="clearQueueBtn" class="danger-outline">مسح قائمة الانتظار</button></section>
-            <section class="panel section"><div class="section-head"><div><div class="eyebrow">RECENT ACTIVITY</div><h2>آخر الأحداث</h2></div><button id="eventsBtn" class="ghost">تحديث</button></div><div id="eventsList" class="list empty">لا توجد أحداث بعد.</div></section>
-          </div>
+        <label class="row"><span data-t="hideExisting"></span><input type="checkbox" class="sw" id="hideExisting"></label>
+        <label class="row"><span><b data-t="hold"></b><small data-t="holdHint"></small></span><input type="checkbox" class="sw" id="holdSwitch"></label>
+      </div>
+      <div class="filters" id="filters"></div>
+      <div class="selbar">
+        <button class="btn small" id="selectAll" data-t="selectAll"></button>
+        <button class="btn small" id="selectNone" data-t="selectNone"></button>
+        <span id="selCount"></span>
+      </div>
+      <div id="charList" class="chars"></div>
+      <form class="addname" id="addName"><input id="addNameInput" maxlength="20" dir="ltr" data-ph="addName"><button class="btn" data-t="add"></button></form>
+      <div class="bulk hidden" id="bulk">
+        <div id="bulkPreview"></div>
+        <div class="bulkbtns">
+          <button class="btn primary" data-bulk="admit" id="admitBtn" data-t="admit"></button>
+          <button class="btn" data-bulk="hide">🙈</button>
+          <button class="btn" data-bulk="show">👁</button>
+          <button class="btn" data-bulk="freeze">❄️</button>
+          <button class="btn" data-bulk="unfreeze">▶️</button>
+          <button class="btn" data-bulk="light">🔦</button>
+          <button class="btn" data-bulk="lightoff">🌑</button>
         </div>
-        <div id="panel-dj" data-panel="dj" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-dj" aria-hidden="true">
-          <section class="panel section"><div class="section-head"><div><div class="eyebrow">DJ PLAYER</div><h2>مشغل DJ</h2></div><span id="djBadge" class="pill muted">—</span></div><div class="form-grid"><div><label for="danceSelect">الرقصة النشطة</label><select id="danceSelect"><option value="">اختر رقصة</option></select></div><div class="actions align-end"><button id="playDjBtn" class="primary">تشغيل</button><button id="stopDjBtn" class="secondary">إيقاف</button></div></div><label class="range-label" for="volumeRange">مستوى الصوت <b id="volumeValue">85%</b></label><input id="volumeRange" type="range" min="0" max="100" value="85"><p class="hint">يتم حفظ مستوى الصوت في إعدادات DJ على الخادم.</p></section>
-          <section class="panel section"><div class="section-head"><div><div class="eyebrow">DJ LIBRARY</div><h2>مكتبة الرقصات</h2></div><span class="pill muted">حتى 300 رقصة</span></div><div id="djLibraryList" class="list empty">جارٍ تحميل المكتبة…</div></section>
-          <section class="panel section"><div class="section-head"><div><div class="eyebrow">ADD NEW DANCE</div><h2>إضافة رقصة</h2></div></div><div class="form-grid"><div><label for="danceName">اسم الرقصة</label><input id="danceName" maxlength="80" placeholder="مثال: Griddy"></div><div><label for="animationId">رقم Animation</label><input id="animationId" inputmode="numeric" placeholder="رقم الحركة"></div><div><label for="danceAudio">ملف صوتي (حتى 25MB)</label><input id="danceAudio" type="file" accept="audio/*,.ogg,.mp3,.wav,.m4a"></div><div><label for="danceAudioUrl">أو رابط صوت HTTPS</label><input id="danceAudioUrl" type="url" placeholder="https://..."></div><div><label for="startSeconds">بداية المقطع بالثواني</label><input id="startSeconds" type="number" min="0" max="3600" value="0"></div><div><label for="endSeconds">نهاية المقطع (0 = كامل)</label><input id="endSeconds" type="number" min="0" max="3600" value="0"></div></div><button id="addDanceBtn" class="primary">رفع الصوت وإضافة الرقصة</button><p class="hint">رفع الصوت يخزّنه في مساحة ملفات Railway، ثم تُحفظ بيانات الرقصة في المكتبة.</p></section>
+      </div>
+    </section>
+
+    <section data-panel="events" class="hidden">
+      <div class="card">
+        <label>🎯 <span data-t="target"></span><select id="eventTarget"></select></label>
+      </div>
+      <div class="grid">
+        <div class="card torch">
+          <h3>🔫 <span data-t="torch"></span></h3>
+          <div class="preview"><div class="gun"></div><div class="cone" id="cone"></div></div>
+          <label class="sl"><span data-t="brightness"></span><output></output><input type="range" id="tBrightness" min="0" max="10" step="0.5" value="4"></label>
+          <label class="sl"><span data-t="range"></span><output></output><input type="range" id="tRange" min="8" max="60" value="45"></label>
+          <label class="sl"><span data-t="angle"></span><output></output><input type="range" id="tAngle" min="10" max="120" value="38"></label>
+          <label class="sl"><span data-t="beamWidth"></span><output></output><input type="range" id="tWidth" min="0.5" max="8" step="0.5" value="3"></label>
+          <label class="sl"><span data-t="flashDuration"></span><output></output><input type="range" id="tDuration" min="0.5" max="10" step="0.5" value="2"></label>
+          <div class="btns"><button class="btn primary" data-ev="torchOn" data-t="on"></button><button class="btn" data-ev="torchFlash" data-t="flash"></button><button class="btn" data-ev="torchOff" data-t="off"></button></div>
         </div>
-        <div id="panel-demo" data-panel="demo" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-demo" aria-hidden="true">
-          <section class="panel section"><div class="section-head"><div><div class="eyebrow">DEMO CONFIGURATION</div><h2>إعدادات وضع Demo</h2></div></div><label class="switch-row"><input id="demoEnabled" type="checkbox"><span>تفعيل وضع Demo</span></label><label for="demoNames">أسماء اللاعبين (اسم واحد في كل سطر)</label><textarea id="demoNames" rows="8" placeholder="Builderman&#10;Guest&#10;Bacon"></textarea><label for="focusedUser">اللاعب المميز (اتركه فارغاً لإلغاء التمييز)</label><input id="focusedUser" maxlength="20" placeholder="RobloxUsername"><button id="saveDemoBtn" class="primary">حفظ إعدادات Demo</button><p class="hint">هذه الإعدادات تُحفظ في Railway وتُقرأ عبر واجهات Roblox الحالية. لا تُعدّل الخريطة.</p></section>
-          <section class="panel section"><div class="section-head"><div><div class="eyebrow">PLAYER RATING</div><h2>تقييم لاعب</h2></div></div><div class="form-grid"><div><label for="ratingTarget">اسم Roblox</label><input id="ratingTarget" maxlength="20" placeholder="RobloxUsername"></div><div><label for="ratingPercent">التقييم من 0 إلى 100 (فارغ للحذف)</label><input id="ratingPercent" type="number" min="0" max="100" placeholder="85"></div></div><button id="saveRatingBtn" class="secondary">حفظ التقييم</button><p id="ratingSummary" class="hint">—</p></section>
+        <div class="card">
+          <h3>💡 <span data-t="lighting"></span></h3><p data-t="lightingDesc"></p>
+          <div class="btns"><button class="btn primary" data-ev="lightsOn" data-t="on"></button><button class="btn" data-ev="lightsOff" data-t="off"></button></div>
         </div>
-        <div id="panel-roblox" data-panel="roblox" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-roblox" aria-hidden="true">
-          <section class="panel section character-hub">
-            <div class="section-head"><div><div class="eyebrow">CHARACTER COMMAND</div><h2>مركز اختيار الشخصيات</h2></div><button id="refreshCharacterHubBtn" class="ghost">تحديث الكل</button></div>
-            <p class="hint">اضغط على أي شخصية لاختيارها. الشخصيات المنتظرة تظهر هنا، لكن تنفيذ أوامر Roblox عليها يبدأ بعد دخولها وظهورها في قائمة الخريطة.</p>
-            <div class="hub-grid">
-              <div class="hub-column"><div class="hub-title"><b>داخل الخريطة الآن</b><span id="livePickerCount" class="pill ok">0</span></div><div id="livePickerList" class="picker-list empty">لا توجد شخصيات متصلة حالياً.</div></div>
-              <div class="hub-column"><div class="hub-title"><b>في انتظار الدخول</b><span id="queuePickerCount" class="pill warn">0</span></div><div id="queuePickerList" class="picker-list empty">قائمة الانتظار فارغة.</div></div>
-              <div class="hub-column"><div class="hub-title"><b>شخصيات Demo</b><span id="demoPickerCount" class="pill muted">0</span></div><div id="demoPickerList" class="picker-list empty">لا توجد أسماء Demo محفوظة.</div></div>
-            </div>
-            <div class="selected-character"><div><small>الشخصية المختارة</small><strong id="selectedCharacterLabel">لم يتم اختيار شخصية</strong><span id="selectedCharacterState">اختر شخصية من إحدى القوائم أعلاه.</span><p id="robloxRosterState" class="hint">بانتظار اتصال خادم Roblox…</p><div class="actions"><button id="admitSelectedCharacterBtn" class="primary">إدخال الشخصية المحددة</button><button id="saveControlPrefsBtn" class="secondary">حفظ إعداداتي</button></div></div><span id="selectedCharacterBadge" class="pill muted">غير محدد</span></div>
-          </section>
-          <section class="panel section"><div class="section-head"><div><div class="eyebrow">REMOTE AUDIO</div><h2>الصوت والمؤثرات الصوتية</h2></div><span class="pill muted">Roblox Server</span></div>
-            <div class="form-grid"><div><label for="robloxAudioKey">الصوت من المكتبة الحالية</label><select id="robloxAudioKey"><option value="scan_detect">Scan Detect</option><option value="scan_loop">Scan Loop</option><option value="weapon_shot">Weapon Shot</option><option value="weapon_reload">Weapon Reload</option><option value="reward_small">Reward Small</option><option value="reward_big">Reward Big</option><option value="reward_epic">Reward Epic</option><option value="punish_warn">Punish Warn</option><option value="punish_kill">Punish Kill</option><option value="punish_shatter">Punish Shatter</option><option value="door_motor">Door Motor</option><option value="door_clang">Door Clang</option><option value="machine_whir">Machine Whir</option><option value="ui_tick">UI Tick</option><option value="ui_ping">UI Ping</option><option value="amb_bed">Ambience Bed</option><option value="amb_drip">Ambience Drip</option></select></div><div class="actions align-end"><button id="playRobloxAudioBtn" class="primary">تشغيل الصوت</button></div></div>
-            <div class="form-grid"><div><label for="sfxVolume">مستوى SFX <b id="sfxVolumeValue">100%</b></label><input id="sfxVolume" type="range" min="0" max="100" value="100"><button id="setSfxVolumeBtn" class="secondary">تطبيق SFX</button></div><div><label for="uiVolume">مستوى UI <b id="uiVolumeValue">100%</b></label><input id="uiVolume" type="range" min="0" max="100" value="100"><button id="setUiVolumeBtn" class="secondary">تطبيق UI</button></div><div><label for="ambVolume">مستوى Ambience <b id="ambVolumeValue">100%</b></label><input id="ambVolume" type="range" min="0" max="100" value="100"><button id="setAmbVolumeBtn" class="secondary">تطبيق Ambience</button></div></div>
-          </section>
-          <section class="panel section"><div class="section-head"><div><div class="eyebrow">LIVE ANIMATION</div><h2>التحكم بالرقصات داخل Roblox</h2></div></div><div class="form-grid"><div><label for="robloxAnimationId">رقم Animation ID</label><input id="robloxAnimationId" inputmode="numeric" placeholder="مثال: 123456789"></div><div class="actions align-end"><button id="robloxDjPlayBtn" class="primary">تشغيل الحركة</button><button id="robloxDjStopBtn" class="secondary">إيقاف الحركة</button></div></div><p class="hint">هذا الأمر يتحكم بحركة شخصيات خط RXDZ داخل اللعبة. تشغيل موسيقى DJ يبقى عبر استوديو DJ الحالي.</p></section>
-          <section class="panel section"><div class="section-head"><div><div class="eyebrow">PERSONAL SPOTLIGHT</div><h2>الكشاف الفردي</h2></div><span class="pill muted">للشخصية المحددة</span></div>
-            <p class="hint">اختر شخصية واحدة من قائمة الشخصيات، ثم شغّل الكشاف واضبط قوته ومداه. لا يغيّر إضاءة المنشأة.</p>
-            <div class="form-grid"><div><label for="spotlightBrightness">قوة الضوء <b id="spotlightBrightnessValue">2</b></label><input id="spotlightBrightness" type="range" min="0" max="8" step="0.5" value="2"></div>
-            <div><label for="spotlightRange">مدى الضوء <b id="spotlightRangeValue">18</b></label><input id="spotlightRange" type="range" min="4" max="40" step="1" value="18"></div></div>
-            <div class="actions"><button id="spotlightOnBtn" class="primary">تشغيل الكشاف</button><button id="spotlightOffBtn" class="secondary">إيقاف الكشاف</button></div></section>
-          <section class="panel section command-deck"><div class="section-head"><div><div class="eyebrow">CHARACTER CONTROL</div><h2>التحكم المباشر بالشخصية</h2></div><span class="pill muted">هدف واحد</span></div><p class="hint">اختر الشخصية من مركز الشخصيات أولاً. الأوامر التالية تؤثر على الشخصية المحددة فقط.</p><div class="control-grid"><div class="control-tile"><b>العزل البصري</b><small>إخفاء الشخصية أو إعادتها للمشهد</small><div class="actions"><button id="hideRobloxCharactersBtn" class="secondary">عزل</button><button id="showRobloxCharactersBtn" class="ghost">إظهار</button></div></div><div class="control-tile"><b>تثبيت الحركة</b><small>إيقاف الشخصية في موقعها دون أن يسحبها الطابور</small><div class="actions"><button id="freezeSelectedCharacterBtn" class="primary">تثبيت</button><button id="unfreezeSelectedCharacterBtn" class="ghost">فك التثبيت</button></div></div></div><p class="hint">هذه الأوامر لا تستهدف اللاعبين الحقيقيين؛ تستهدف شخصيات المشاهدين التي أنشأتها الخريطة.</p></section>
-          <section class="panel section"><div class="section-head"><div><div class="eyebrow">VISUAL EFFECTS</div><h2>المؤثرات البصرية</h2></div></div><div class="form-grid"><div><label for="robloxEffect">اختر المؤثر</label><select id="robloxEffect"><option value="scan">Scan Highlight</option><option value="spotlight">Spotlight</option><option value="confetti">Confetti</option></select></div><div class="actions align-end"><button id="triggerRobloxEffectBtn" class="primary">تشغيل المؤثر</button></div></div></section>
-          <section class="panel section"><div class="section-head"><div><div class="eyebrow">FACILITY TEST LAB</div><h2>اختبار أحداث الخريطة</h2></div></div>
-            <div class="form-grid"><div><label>الباب</label><div class="actions"><button id="openDoorBtn" class="primary">فتح الباب</button><button id="closeDoorBtn" class="secondary">إغلاق الباب</button></div></div>
-            <div><label>إضاءة المنشأة</label><div class="actions"><button id="lightsOnBtn" class="primary">تشغيل</button><button id="lightsOffBtn" class="secondary">إطفاء</button></div></div><div><label>وضع الرعب الأحمر</label><div class="actions"><button id="horrorModeOnBtn" class="danger-outline">تشغيل الأحمر</button><button id="horrorModeOffBtn" class="secondary">إيقاف الأحمر</button></div></div></div>
-            <div class="form-grid"><div><label for="scannerRating">تقييم تجربة المسح (0–100)</label><input id="scannerRating" type="number" min="0" max="100" value="75"></div><div class="actions align-end"><button id="scannerTestBtn" class="primary">تجربة المسح بالسلاح</button></div></div>
-            <p class="hint">اختر «بدون شخصية» لتجربة حركة جهاز المسح وحده، أو اختر شخصية من القائمة لتجربة المسح عليها.</p>
-          </section>
-          <section class="panel section"><div class="section-head"><div><div class="eyebrow">ENTRY CONTROL</div><h2>إدارة دخول الشخصيات</h2></div></div>
-            <div class="form-grid"><div><label for="admissionBatchSize">عدد الشخصيات في الدفعة</label><select id="admissionBatchSize"><option value="1">1 شخصية</option><option value="2">2 شخصيتان</option><option value="3" selected>3 شخصيات</option><option value="4">4 شخصيات</option></select></div>
-            <div class="actions align-end"><button id="saveAdmissionBtn" class="primary">حفظ العدد</button><button id="pauseAdmissionBtn" class="secondary">إيقاف الدخول</button><button id="resumeAdmissionBtn" class="secondary">استئناف الدخول</button></div></div>
-          </section>
-          <section class="panel section"><div class="section-head"><div><div class="eyebrow">MANUAL RATING</div><h2>تقييم الشخصية المختارة</h2></div></div>
-            <div class="form-grid"><div><label for="selectedRating">التقييم من 0 إلى 100</label><input id="selectedRating" type="number" min="0" max="100" value="85"></div><div class="actions align-end"><button id="applySelectedRatingBtn" class="primary">تطبيق التقييم</button></div></div>
-          </section>
-          <section class="panel section"><div class="section-head"><div><div class="eyebrow">COMMAND MONITOR</div><h2>سجل أوامر Roblox</h2></div><button id="refreshRobloxCommandsBtn" class="ghost">تحديث</button></div><div id="robloxCommandList" class="list empty">لا توجد أوامر بعد.</div></section>
+        <div class="card">
+          <h3>🩸 <span data-t="horror"></span></h3><p data-t="horrorDesc"></p>
+          <div class="btns"><button class="btn danger" data-ev="horrorOn" data-t="on"></button><button class="btn" data-ev="horrorOff" data-t="restoreLight"></button></div>
         </div>
-        <footer>RXDZ LIVE CONTROL CENTER <span>•</span> Connected to Railway API</footer>
-      </section>
-    </main>
-  </div>
-  <script src="./app.js"></script>
+        <div class="card">
+          <h3>🔦 <span data-t="spotlight"></span></h3><p data-t="spotlightDesc"></p>
+          <label class="sl"><span data-t="brightness"></span><output></output><input type="range" id="sBrightness" min="0" max="8" step="0.5" value="2"></label>
+          <label class="sl"><span data-t="range"></span><output></output><input type="range" id="sRange" min="4" max="40" value="18"></label>
+          <div class="btns"><button class="btn primary" data-ev="spotOn" data-t="on"></button><button class="btn" data-ev="spotOff" data-t="off"></button></div>
+        </div>
+        <div class="card">
+          <h3>🎆 <span data-t="effects"></span></h3><p data-t="effectsDesc"></p>
+          <div class="btns"><button class="btn" data-ev="fxScan">Scan</button><button class="btn" data-ev="fxSpotlight">Spotlight</button><button class="btn" data-ev="fxConfetti">Confetti</button></div>
+        </div>
+        <div class="card">
+          <h3>📟 <span data-t="scanTest"></span></h3><p data-t="scanDesc"></p>
+          <label class="sl"><span data-t="rating"></span><output></output><input type="range" id="scanRating" min="0" max="100" value="75"></label>
+          <div class="btns"><button class="btn primary" data-ev="scan" data-t="run"></button><button class="btn" data-ev="rate" data-t="applyRating"></button></div>
+        </div>
+        <div class="card">
+          <h3>⛓ <span data-t="punishment"></span></h3><p data-t="punishmentDesc"></p>
+          <div class="btns"><button class="btn" data-ev="heldContinue" data-t="continue"></button><button class="btn primary" data-ev="heldRelease" data-t="release"></button><button class="btn danger" data-ev="heldRemove" data-t="remove"></button></div>
+        </div>
+        <div class="card">
+          <h3>❄️ <span data-t="freezeEvent"></span></h3><p data-t="freezeDesc"></p>
+          <div class="btns"><button class="btn primary" data-ev="freezeOn" data-t="freeze"></button><button class="btn" data-ev="freezeOff" data-t="unfreeze"></button></div>
+        </div>
+        <div class="card">
+          <h3>🚪 <span data-t="door"></span></h3>
+          <div class="btns"><button class="btn primary" data-ev="doorOpen" data-t="open"></button><button class="btn" data-ev="doorClose" data-t="close"></button></div>
+        </div>
+        <div class="card">
+          <h3>🔊 <span data-t="audioEvents"></span></h3>
+          <select id="sfxKey"><option>scan_detect</option><option>scan_loop</option><option>weapon_shot</option><option>weapon_reload</option><option>reward_small</option><option>reward_big</option><option>reward_epic</option><option>punish_warn</option><option>punish_kill</option><option>punish_shatter</option><option>door_motor</option><option>door_clang</option><option>machine_whir</option><option>ui_tick</option><option>ui_ping</option><option>amb_bed</option><option>amb_drip</option></select>
+          <div class="btns"><button class="btn primary" data-ev="sfx" data-t="play"></button></div>
+        </div>
+      </div>
+    </section>
+
+    <section data-panel="dj" class="hidden">
+      <div class="card player">
+        <div class="track"><b id="trackName" data-t="noTrack"></b><small id="trackState"></small></div>
+        <div class="btns transport">
+          <button class="btn" id="prevBtn">⏮</button><button class="btn primary" id="playBtn">▶</button><button class="btn" id="stopBtn">⏹</button><button class="btn" id="nextBtn">⏭</button>
+        </div>
+        <label class="sl"><span data-t="volume"></span><output></output><input type="range" id="djVolume" min="0" max="100" value="85"></label>
+        <label class="sl"><span data-t="fadeSeconds"></span><output></output><input type="range" id="djFade" min="0" max="8" step="0.5" value="2"></label>
+        <label class="row"><span data-t="shuffle"></span><input type="checkbox" class="sw" id="shuffle"></label>
+        <label class="row"><span><b data-t="duck"></b><small data-t="duckHint"></small></span><input type="checkbox" class="sw" id="duck"></label>
+        <p class="muted" data-t="audioHere"></p>
+      </div>
+      <div class="card"><h3 data-t="library"></h3><div id="djList" class="list"></div></div>
+      <details class="card"><summary data-t="addDance"></summary>
+        <input id="danceName" maxlength="80" data-ph="danceName">
+        <input id="animationId" inputmode="numeric" data-ph="animationId">
+        <label><span data-t="audioFile"></span><input id="danceAudio" type="file" accept="audio/*,.ogg,.mp3,.wav,.m4a"></label>
+        <input id="danceAudioUrl" type="url" dir="ltr" placeholder="https://...">
+        <div class="two"><label><span data-t="startSec"></span><input id="startSeconds" type="number" min="0" max="3600" value="0"></label><label><span data-t="endSec"></span><input id="endSeconds" type="number" min="0" max="3600" value="0"></label></div>
+        <button class="btn primary" id="addDance" data-t="add"></button>
+      </details>
+      <details class="card"><summary data-t="robloxAnim"></summary>
+        <input id="robloxAnim" inputmode="numeric" placeholder="Animation ID">
+        <div class="btns"><button class="btn primary" id="animPlay" data-t="play"></button><button class="btn" id="animStop" data-t="stop"></button></div>
+      </details>
+      <details class="card"><summary data-t="robloxVolumes"></summary>
+        <label class="sl"><span>SFX</span><output></output><input type="range" data-group="sfx" min="0" max="100" value="100"></label>
+        <label class="sl"><span>UI</span><output></output><input type="range" data-group="ui" min="0" max="100" value="100"></label>
+        <label class="sl"><span>Ambience</span><output></output><input type="range" data-group="amb" min="0" max="100" value="100"></label>
+      </details>
+    </section>
+
+    <section data-panel="monitor" class="hidden">
+      <div class="stats" id="stats"></div>
+      <div class="btns wide"><button class="btn" id="refreshBtn" data-t="refresh"></button><button class="btn" id="reconnectBtn" data-t="reconnectTikTok"></button><button class="btn" id="disconnectBtn" data-t="disconnectTikTok"></button></div>
+      <div class="card"><h3 data-t="commands"></h3><div id="cmdList" class="list"></div></div>
+      <div class="card"><h3 data-t="tiktokEvents"></h3><div id="eventList" class="list"></div></div>
+      <button class="btn danger wideone" id="clearQueue" data-t="clearQueue"></button>
+    </section>
+
+    <section data-panel="settings" class="hidden">
+      <div class="card"><h3 data-t="admission"></h3>
+        <label class="sl"><span data-t="batchSize"></span><output></output><input type="range" id="batchSize" min="1" max="4" value="3"></label>
+        <label class="sl"><span data-t="waitSeconds"></span><output></output><input type="range" id="waitSeconds" min="2" max="60" value="10"></label>
+        <div class="btns"><button class="btn primary" id="saveAdmission" data-t="apply"></button><button class="btn" id="pauseBtn" data-t="pause"></button><button class="btn" id="resumeBtn" data-t="resume"></button></div>
+      </div>
+      <div class="card"><h3 data-t="demo"></h3>
+        <label class="row"><span data-t="demoEnabled"></span><input type="checkbox" class="sw" id="demoEnabled"></label>
+        <label><span data-t="demoNames"></span><textarea id="demoNames" rows="6" dir="ltr"></textarea></label>
+        <label><span data-t="focusedUser"></span><input id="focusedUser" maxlength="20" dir="ltr"></label>
+        <button class="btn primary" id="saveDemo" data-t="save"></button>
+      </div>
+      <div class="card"><h3 data-t="playerRating"></h3>
+        <input id="ratingTarget" maxlength="20" dir="ltr" placeholder="RobloxUsername">
+        <input id="ratingPercent" type="number" min="0" max="100" data-ph="ratingPh">
+        <button class="btn" id="saveRating" data-t="save"></button><small class="muted" id="ratingSummary"></small>
+      </div>
+      <div class="card"><h3 data-t="profiles"></h3>
+        <p class="muted" data-t="profilesHint"></p>
+        <form class="addname" id="profileForm"><input id="profileName" maxlength="32" data-ph="profileName"><button class="btn" data-t="saveScene"></button></form>
+        <div id="profileList" class="list"></div>
+        <button class="btn" id="resetPrefs" data-t="resetDefaults"></button>
+      </div>
+      <button class="btn wideone" id="logoutBtn" data-t="logout"></button>
+    </section>
+  </main>
+</div>
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<audio id="player" preload="none"></audio>
+<script src="./app.js"></script>
 </body></html>

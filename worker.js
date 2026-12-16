@@ -17,6 +17,8 @@ export const EVENTS_KEY = "rxdz:events:recent";
 export const ROBLOX_COMMANDS_KEY = "rxdz:roblox:commands";
 export const ROBLOX_COMMAND_RESULTS_KEY = "rxdz:roblox:command:results";
 export const ROBLOX_CHARACTERS_KEY = "rxdz:roblox:characters";
+// One atomic LPUSH per result (the old single JSON value lost results when ACKs overlapped).
+export const ROBLOX_COMMAND_LOG_KEY = "rxdz:roblox:command:log";
 
 
 export const DEFAULT_NAMES = [
@@ -445,7 +447,8 @@ export function createRxdzApp(options) {
   }
 
   async function getQueueSnapshot(limit = 50) {
-    const rawItems = await redis.lrange(QUEUE_KEY, 0, Math.max(0, limit - 1));
+    // LPUSH + RPOP: the tail is the next viewer to be served, so read from the tail.
+    const rawItems = [...((await redis.lrange(QUEUE_KEY, -Math.max(1, limit), -1)) || [])].reverse();
     // The dashboard only needs to know a picture exists, not receive its pixels.
     return (Array.isArray(rawItems) ? rawItems : []).map((item) => {
       const { avatar, ...rest } = typeof item === "string" ? JSON.parse(item) : item;
@@ -1169,6 +1172,24 @@ export function createRxdzApp(options) {
   });
 
 
+  const parseJSON = (x) => (typeof x === "string" ? JSON.parse(x) : x);
+  const claimKey = (id) => `rxdz:roblox:command:claim:${id}`;
+  const stateKey = (id) => `rxdz:roblox:command:state:${id}`;
+
+  async function recordCommandResult(result) {
+    await redis.lpush(ROBLOX_COMMAND_LOG_KEY, JSON.stringify(result));
+    await redis.ltrim(ROBLOX_COMMAND_LOG_KEY, 0, 99);
+  }
+
+  async function removeQueuedCommand(id) {
+    const raw = (await redis.lrange(ROBLOX_COMMANDS_KEY, 0, 99)) || [];
+    const match = raw.find((item) => parseJSON(item)?.id === id);
+    if (!match) return null;
+    const serialized = typeof match === "string" ? match : JSON.stringify(match);
+    const removed = await redis.lrem(ROBLOX_COMMANDS_KEY, 1, serialized);
+    return removed === 0 ? null : parseJSON(match);
+  }
+
   // Authenticated command queue for the Roblox server bridge.
   // Commands stay queued until Roblox acknowledges them; legacy polling APIs remain unchanged.
   app.post("/api/admin/roblox/commands", requireFrontend, requireAdmin, async (req, res) => {
@@ -1176,8 +1197,18 @@ export function createRxdzApp(options) {
       const command = validateRobloxCommand(req.body || {});
       if (!command.ok) return res.status(400).json({ error: "invalid_roblox_command", detail: command.error });
       const now = Date.now();
+      const id = crypto.randomUUID();
+      const requestId = String(req.body?.requestId || "");
+      if (requestId) {
+        if (!/^[A-Za-z0-9_-]{8,80}$/.test(requestId)) return res.status(400).json({ error: "invalid_request_id" });
+        const idemKey = `rxdz:roblox:command:idem:${requestId}`;
+        const first = await redis.set(idemKey, id, { nx: true, ex: 300 });
+        if (first !== "OK") {
+          return res.status(200).json({ ok: true, duplicate: true, command: { id: String(await redis.get(idemKey)) } });
+        }
+      }
       const entry = {
-        id: crypto.randomUUID(),
+        id,
         type: command.value.type,
         payload: command.value.payload,
         status: "pending",
@@ -1197,26 +1228,75 @@ export function createRxdzApp(options) {
     try {
       const parsed = Number.parseInt(String(req.query.limit || "20"), 10);
       const limit = Number.isFinite(parsed) ? Math.min(Math.max(parsed, 1), 50) : 20;
-      const raw = await redis.lrange(ROBLOX_COMMANDS_KEY, 0, limit - 1);
-      const commands = (Array.isArray(raw) ? raw : []).map((item) => typeof item === "string" ? JSON.parse(item) : item);
-      const resultsRaw = await redis.get(ROBLOX_COMMAND_RESULTS_KEY);
-      const results = resultsRaw ? (typeof resultsRaw === "string" ? JSON.parse(resultsRaw) : resultsRaw) : [];
-      return res.json({ ok: true, commands, results: Array.isArray(results) ? results.slice(0, 30) : [] });
+      const raw = (await redis.lrange(ROBLOX_COMMANDS_KEY, 0, 99)) || [];
+      const now = Date.now();
+      const commands = [];
+      for (const item of raw) {
+        const entry = parseJSON(item);
+        if (Number(entry.expiresAt) <= now) {
+          if (await removeQueuedCommand(entry.id)) {
+            await recordCommandResult({ commandId: entry.id, type: entry.type, status: "expired", message: "no_confirmation_from_roblox_before_expiry", completedAt: new Date(now).toISOString() });
+          }
+          continue;
+        }
+        commands.push({ ...entry, state: (await redis.get(stateKey(entry.id))) || "queued" });
+      }
+      const [log, legacyRaw] = await Promise.all([
+        redis.lrange(ROBLOX_COMMAND_LOG_KEY, 0, 49),
+        redis.get(ROBLOX_COMMAND_RESULTS_KEY),
+      ]);
+      const legacy = legacyRaw ? parseJSON(legacyRaw) : [];
+      const results = [...(log || []).map(parseJSON), ...(Array.isArray(legacy) ? legacy : [])];
+      return res.json({ ok: true, commands: commands.slice(0, limit), results: results.slice(0, 50) });
     } catch (error) {
       console.error("Could not read Roblox commands:", error);
       return res.status(500).json({ error: "roblox_commands_read_failed" });
     }
   });
 
+  app.delete("/api/admin/roblox/commands/:id", requireFrontend, requireAdmin, async (req, res) => {
+    try {
+      const id = String(req.params.id || "");
+      if (!/^[0-9a-f-]{36}$/i.test(id)) return res.status(400).json({ error: "invalid_command_id" });
+      // Take the same lease Roblox would take: if it is gone, the game already has the command.
+      const lease = await redis.set(claimKey(id), "cancel", { nx: true, ex: 30 });
+      if (lease !== "OK") return res.status(409).json({ error: "command_already_claimed" });
+      const entry = await removeQueuedCommand(id);
+      await redis.del(claimKey(id));
+      if (!entry) return res.status(404).json({ error: "command_not_found" });
+      await recordCommandResult({ commandId: id, type: entry.type, status: "cancelled", message: "", completedAt: new Date().toISOString() });
+      return res.json({ ok: true });
+    } catch (error) {
+      console.error("Could not cancel Roblox command:", error);
+      return res.status(500).json({ error: "roblox_command_cancel_failed" });
+    }
+  });
+
   app.post("/api/roblox/characters", requireRobloxKey, async (req, res) => {
     try {
       const raw = Array.isArray(req.body?.characters) ? req.body.characters : [];
-      const characters = raw.slice(0, 20).map((item) => ({
+      const characters = raw.slice(0, 80).map((item) => ({
         username: String(item?.username || "").trim(),
         displayName: String(item?.displayName || item?.username || "").trim().slice(0, 40),
         inLine: item?.inLine !== false,
+        state: ["line", "waiting", "held", "parked"].includes(item?.state) ? item.state : "line",
+        source: ["tiktok", "demo", "manual"].includes(item?.source) ? item.source : "tiktok",
+        frozen: item?.frozen === true,
+        hidden: item?.hidden === true,
+        spotlight: item?.spotlight === true,
       })).filter((item) => /^[A-Za-z0-9_]{3,20}$/.test(item.username));
-      const snapshot = { characters, updatedAt: new Date().toISOString() };
+      const g = req.body?.game && typeof req.body.game === "object" ? req.body.game : null;
+      const game = g ? {
+        manual: g.manual === true,
+        paused: g.paused === true,
+        hold: g.hold === true,
+        horror: g.horror === true,
+        lights: g.lights !== false,
+        torch: g.torch === true,
+        batchSize: Math.min(4, Math.max(1, Number(g.batchSize) || 3)),
+        waitSeconds: Math.min(60, Math.max(2, Number(g.waitSeconds) || 10)),
+      } : null;
+      const snapshot = { characters, game, updatedAt: new Date().toISOString() };
       await redis.set(ROBLOX_CHARACTERS_KEY, JSON.stringify(snapshot), { ex: 25 });
       return res.json({ ok: true, count: characters.length });
     } catch (error) {
@@ -1230,7 +1310,7 @@ export function createRxdzApp(options) {
       const stored = await redis.get(ROBLOX_CHARACTERS_KEY);
       const snapshot = stored ? (typeof stored === "string" ? JSON.parse(stored) : stored) : { characters: [], updatedAt: null };
       const fresh = snapshot.updatedAt && Date.now() - Date.parse(snapshot.updatedAt) < 25000;
-      return res.json({ ok: true, online: Boolean(fresh), characters: fresh && Array.isArray(snapshot.characters) ? snapshot.characters : [], updatedAt: snapshot.updatedAt || null });
+      return res.json({ ok: true, online: Boolean(fresh), characters: fresh && Array.isArray(snapshot.characters) ? snapshot.characters : [], game: fresh ? snapshot.game || null : null, updatedAt: snapshot.updatedAt || null });
     } catch (error) {
       console.error("Could not read Roblox character roster:", error);
       return res.status(500).json({ error: "roblox_roster_read_failed" });
@@ -1244,13 +1324,16 @@ export function createRxdzApp(options) {
       const raw = await redis.lrange(ROBLOX_COMMANDS_KEY, 0, 99);
       const now = Date.now();
       const commands = [];
-      for (const item of (Array.isArray(raw) ? raw : [])) {
+      for (const item of (Array.isArray(raw) ? [...raw].reverse() : [])) {
         const entry = typeof item === "string" ? JSON.parse(item) : item;
         if (entry?.status === "pending" && Number(entry.expiresAt) > now) {
           // A short Redis lease ensures only one live Roblox server receives this command.
           // The lease is released by the acknowledgement route.
           const claim = await redis.set(`rxdz:roblox:command:claim:${entry.id}`, "1", { nx: true, ex: 30 });
-          if (claim === "OK") commands.push(entry);
+          if (claim === "OK") {
+            await redis.set(stateKey(entry.id), "claimed", { ex: 180 });
+            commands.push(entry);
+          }
           if (commands.length >= limit) break;
         }
       }
@@ -1265,28 +1348,25 @@ export function createRxdzApp(options) {
     try {
       const commandId = String(req.body?.commandId || "");
       const status = String(req.body?.status || "");
-      if (!/^[0-9a-f-]{36}$/i.test(commandId) || !["completed", "failed"].includes(status)) {
+      if (!/^[0-9a-f-]{36}$/i.test(commandId) || !["executing", "completed", "failed"].includes(status)) {
         return res.status(400).json({ error: "invalid_command_ack" });
       }
-      const raw = await redis.lrange(ROBLOX_COMMANDS_KEY, 0, 99);
-      const match = (Array.isArray(raw) ? raw : []).find((item) => {
-        const parsed = typeof item === "string" ? JSON.parse(item) : item;
-        return parsed?.id === commandId;
-      });
-      if (!match) return res.status(404).json({ error: "command_not_found_or_already_acknowledged" });
-      const serialized = typeof match === "string" ? match : JSON.stringify(match);
-      await redis.lrem(ROBLOX_COMMANDS_KEY, 1, serialized);
-      await redis.del(`rxdz:roblox:command:claim:${commandId}`);
+      if (status === "executing") {
+        await redis.set(stateKey(commandId), "executing", { ex: 180 });
+        return res.json({ ok: true });
+      }
+      const entry = await removeQueuedCommand(commandId);
+      if (!entry) return res.status(404).json({ error: "command_not_found_or_already_acknowledged" });
+      await redis.del(claimKey(commandId));
+      await redis.del(stateKey(commandId));
       const result = {
         commandId,
+        type: entry.type,
         status,
         message: String(req.body?.message || "").slice(0, 240),
         completedAt: new Date().toISOString(),
       };
-      const stored = await redis.get(ROBLOX_COMMAND_RESULTS_KEY);
-      const history = stored ? (typeof stored === "string" ? JSON.parse(stored) : stored) : [];
-      const nextHistory = [result, ...(Array.isArray(history) ? history : [])].slice(0, 100);
-      await redis.set(ROBLOX_COMMAND_RESULTS_KEY, JSON.stringify(nextHistory));
+      await recordCommandResult(result);
       return res.json({ ok: true, result });
     } catch (error) {
       console.error("Roblox command acknowledgement failed:", error);

@@ -1,230 +1,503 @@
 const API = "https://rxdz-live-production-cf2fe2b0.up.railway.app";
-let adminToken = "";
-let djItems = [];
-let demoConfig = { enabled: false, names: [], ratings: {}, focusedUser: null };
-let liveCharacters = [];
-let queuedViewers = [];
-let selectedCharacter = null;
-const manualAdmissions = new Set();
-let refreshTimer = null;
 const $ = (id) => document.getElementById(id);
-const show = (id, yes=true) => $(id).classList.toggle("hidden", !yes);
-const safe = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-function notice(message,error=false){$("notice").textContent=message;$("notice").classList.remove("hidden","error");if(error)$("notice").classList.add("error");}
-function statePill(el,state){el.textContent=state||"غير معروف";el.className="pill "+(state==="connected"?"ok":(["connecting","offline"].includes(state)?"warn":state==="error"||state==="disconnected"?"bad":"muted"));}
-async function api(path,{method="GET",body,auth=true,raw=false,contentType}={}){const headers={};if(!raw)headers["Content-Type"]="application/json";if(contentType)headers["Content-Type"]=contentType;if(adminToken&&auth)headers.Authorization="Bearer "+adminToken;const res=await fetch(API+path,{method,headers,credentials:"include",body:body===undefined?undefined:raw?body:JSON.stringify(body)});let data={};try{data=await res.json()}catch{}if(!res.ok){const e=new Error(data.error||("http_"+res.status+" · "+path));e.status=res.status;e.path=path;throw e}return data;}
-function loginView(){show("loginView");show("dashboardView",false);show("logoutBtn",false);$("connection").textContent="غير متصل";$("connection").className="pill muted";if(refreshTimer)clearInterval(refreshTimer);}
-function dashboardView(){show("loginView",false);show("dashboardView");show("logoutBtn");$("connection").textContent="متصل بالخادم";$("connection").className="pill ok";}
-function renderQueue(items=[]){queuedViewers=items;const root=$("queueList");if(!items.length){root.className="list empty";root.textContent="قائمة الانتظار فارغة."; }else{root.className="list";root.innerHTML=items.map((x,i)=>'<button type="button" class="item picker-button" data-queue-user="'+safe(x.roblox||"")+'"><span><b>'+safe(x.roblox||"بدون اسم")+'</b><small>@'+safe(x.tiktok||"unknown")+'</small></span><span class="pill warn">انتظار · '+(i+1)+'</span></button>').join("");root.querySelectorAll("[data-queue-user]").forEach(b=>b.addEventListener("click",()=>selectCharacter(b.dataset.queueUser,b.dataset.queueUser,"waiting")));}renderCharacterHub();}
-function renderEvents(items=[]){const root=$("eventsList");if(!items.length){root.className="list empty";root.textContent="لا توجد أحداث مسجلة.";return}root.className="list";root.innerHTML=items.slice(0,12).map(x=>'<div class="item"><div><b>'+safe(x.tiktok||"TikTok")+'</b><small>'+safe(x.comment||x.status||"event")+'</small></div><span class="pill '+(x.status==="queued"?"ok":"muted")+'">'+safe(x.status||"event")+'</span></div>').join("");}
-async function loadStatus(){const d=await api("/api/admin/status");const t=d.tiktok||{};$("tiktokState").textContent=t.state||"—";$("tiktokUser").textContent="@"+(t.username||"—");$("queueCount").textContent=d.queue?.count??0;$("djCount").textContent=d.dj?.count??0;$("djState").textContent=d.dj?.playing?"يعمل الآن":"متوقف";$("demoState").textContent=d.demo?.enabled?"مفعّل":"متوقف";$("serverTime").textContent=d.serverTime?new Date(d.serverTime).toLocaleTimeString("ar",{hour:"2-digit",minute:"2-digit"}):"—";$("tiktokDetails").textContent=t.lastError?"آخر خطأ: "+t.lastError:"آخر تحديث: "+(t.lastEventAt?new Date(t.lastEventAt).toLocaleString("ar"):"لا توجد أحداث بعد");statePill($("liveBadge"),t.state);statePill($("djBadge"),d.dj?.playing?"connected":"disconnected");}
-async function loadQueue(){const d=await api("/api/admin/queue?limit=50");renderQueue(d.viewers||[]);$("queueCount").textContent=(d.viewers||[]).length;}
-async function loadEvents(){const d=await api("/api/admin/events?limit=30");renderEvents(d.events||[]);}
-function renderDJ(){const root=$("djLibraryList");if(!djItems.length){root.className="list empty";root.textContent="لا توجد رقصات في المكتبة.";return}root.className="list";root.innerHTML=djItems.map((x,i)=>'<div class="item"><div><b>'+safe(x.name)+'</b><small>Animation: '+safe(x.animationId||"—")+' · '+safe(x.audioName||x.audioFile||"لا يوجد صوت")+'</small></div><button class="danger-outline compact" data-delete-dj="'+i+'">حذف</button></div>').join("");root.querySelectorAll("[data-delete-dj]").forEach(b=>b.addEventListener("click",()=>deleteDance(Number(b.dataset.deleteDj))));const sel=$("danceSelect"),current=sel.value;sel.innerHTML='<option value="">اختر رقصة</option>'+djItems.map(x=>'<option value="'+safe(x.id)+'">'+safe(x.name)+'</option>').join("");if(djItems.some(x=>x.id===current))sel.value=current;}
-async function loadDJ(){const d=await api("/api/admin/dj");djItems=Array.isArray(d.items)?d.items:[];const c=d.control||{};$("volumeRange").value=Math.round((c.volume??.85)*100);$("volumeValue").textContent=$("volumeRange").value+"%";statePill($("djBadge"),c.playing?"connected":"disconnected");renderDJ();}
-async function loadDemo(){demoConfig=await api("/api/admin/config");$("demoEnabled").checked=!!demoConfig.enabled;$("demoNames").value=(demoConfig.names||[]).join("\n");$("focusedUser").value=demoConfig.focusedUser||"";$("ratingTarget").value="";$("ratingPercent").value="";$("ratingSummary").textContent=Object.keys(demoConfig.ratings||{}).length+" لاعب لديه تقييم محفوظ.";renderCharacterHub();}
-async function refreshAll(){
-  const tasks=[loadStatus(),loadQueue(),loadEvents(),loadDJ(),loadDemo(),loadRobloxCommands()];
-  const results=await Promise.allSettled(tasks);
-  const failed=results.find(x=>x.status==="rejected");
-  if(failed){
-    const e=failed.reason;
-    if(e.status===401){adminToken="";loginView();$("loginError").textContent="انتهت الجلسة. سجّل الدخول مجدداً.";return;}
-    notice("تعذر تحديث بعض البيانات: "+e.message,true);
-  }
-  try{
-    await loadRobloxRoster();
-  }catch(e){
-    if(e.status===401){adminToken="";loginView();$("loginError").textContent="انتهت الجلسة. سجّل الدخول مجدداً.";return;}
-    const state=$("robloxRosterState");
-    if(state)state.textContent=e.status===404
-      ?"قائمة الشخصيات غير متاحة بعد على Railway. حدّث خدمة الخادم ثم أعد المحاولة."
-      :"تعذر تحديث قائمة الشخصيات: "+e.message;
-    if(!failed)notice("تم تحديث بقية البيانات، لكن قائمة الشخصيات لم تتحدث: "+e.message,true);
-  }
-  if(!failed){$("connection").textContent="متصل بالخادم";$("connection").className="pill ok";}
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const NAME_RE = /^[A-Za-z0-9_]{3,20}$/;
+// UI preferences only. Passwords and tokens are never written to storage.
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+
+const T = {
+ar: {welcome:"مركز التحكم",password:"كلمة مرور الإدارة",login:"دخول",logout:"تسجيل الخروج",characters:"الشخصيات",events:"الأحداث",dj:"DJ",monitor:"المراقبة",settings:"الإعدادات",
+automatic:"تلقائي",manual:"يدوي",hideExisting:"إخفاء الشخصيات الحالية أثناء الوضع اليدوي",hold:"الاحتفاظ بعد العقوبة",holdHint:"تبقى الشخصية بجانب الخط ولا تُحذف، والطابور يستمر",
+all:"الكل",line:"في الخريطة",waiting:"منتظرة",held:"محتفظ بها",parked:"مخفية مؤقتاً",redis:"طابور TikTok",demoState:"Demo",picked:"للتحكم اليدوي",frozen:"مجمدة",hiddenState:"مخفية",
+selectAll:"تحديد الكل",selectNone:"إلغاء التحديد",selected:"محددة",addName:"اسم Roblox للوضع اليدوي",add:"إضافة",admit:"إدخال إلى الخريطة",admitN:"إدخال {n} إلى الخريطة",
+noChars:"لا توجد شخصيات هنا.",loading:"جارٍ التحميل…",show:"إظهار",hide:"إخفاء",freeze:"تجميد",unfreeze:"تحرير",more:"المزيد",scan:"مسح",confetti:"Confetti",remove:"حذف",release:"Release",continue:"Continue",
+confirmRemove:"حذف {name} من الخريطة؟",confirmRemoveAll:"حذف كل الشخصيات المحتفظ بها؟",
+target:"الهدف",everyone:"كل الشخصيات",selectedChars:"الشخصيات المحددة",torch:"كشاف فوهة السلاح",brightness:"الشدة",range:"المدى",angle:"زاوية الانتشار",beamWidth:"عرض الشعاع",flashDuration:"مدة الوميض (ث)",flash:"وميض",on:"تشغيل",off:"إيقاف",
+lighting:"إضاءة الخريطة",lightingDesc:"تشغيل أو إطفاء كل أنوار المنشأة.",horror:"وضع الرعب",horrorDesc:"إضاءة حمراء وضباب. الإيقاف يعيد الإضاءة السابقة.",restoreLight:"الإضاءة الطبيعية",
+spotlight:"Spotlight الشخصية",spotlightDesc:"ضوء ثابت على الهدف حتى توقفه.",effects:"مؤثرات",effectsDesc:"مؤثر قصير على الهدف.",scanTest:"المسح والتقييم",scanDesc:"تجربة المسح، أو تثبيت تقييم لشخصية محددة.",rating:"التقييم",run:"تشغيل",applyRating:"تطبيق التقييم",
+punishment:"بعد العقوبة",punishmentDesc:"للشخصيات المحتفظ بها: إعادة للخط، أو إطلاق، أو حذف.",freezeEvent:"تجميد الشخصيات",freezeDesc:"تجميد الشخصية الأمامية يوقف دورها حتى تحررها.",door:"الباب",open:"فتح",close:"إغلاق",audioEvents:"صوت داخل Roblox",play:"تشغيل",stop:"إيقاف",
+noTrack:"لا يوجد مقطع",volume:"الصوت",fadeSeconds:"مدة Fade (ث)",shuffle:"انتقال عشوائي",duck:"خفض الموسيقى",duckHint:"فعّله أثناء رسالة صوتية ثم أوقفه لترجع",audioHere:"الموسيقى تُسمع من هذا المتصفح، والرقصة تعمل داخل Roblox.",
+library:"المكتبة",addDance:"إضافة رقصة",danceName:"اسم الرقصة",animationId:"رقم Animation",audioFile:"ملف صوتي (حتى 25MB)",startSec:"البداية (ث)",endSec:"النهاية (0 = كامل)",robloxAnim:"حركة مباشرة بالرقم",robloxVolumes:"مستويات الصوت داخل Roblox",emptyLibrary:"المكتبة فارغة.",playing:"يعمل",paused:"متوقف",audioFailed:"تعذر تشغيل الملف الصوتي",
+confirmDeleteDance:"حذف «{name}» من المكتبة؟",needDance:"أدخل الاسم ورقم الحركة وملفاً أو رابط HTTPS.",pickTrack:"أضف رقصة إلى المكتبة أولاً.",
+refresh:"تحديث",reconnectTikTok:"إعادة اتصال TikTok",disconnectTikTok:"فصل TikTok",confirmDisconnect:"فصل اتصال TikTok؟",commands:"آخر الأوامر",tiktokEvents:"أحداث TikTok",clearQueue:"مسح طابور TikTok",confirmClear:"سيُحذف كل المشاهدين من الطابور. متابعة؟",noCommands:"لا توجد أوامر.",noEvents:"لا توجد أحداث.",cancel:"إلغاء",
+server:"Railway",roblox:"Roblox",tiktok:"TikTok",latency:"زمن الاستجابة",inMap:"في الخريطة",waitingCount:"منتظرون",queueCount:"طابور TikTok",djState:"DJ",failedCount:"أوامر فاشلة",lastContact:"آخر اتصال",
+admission:"دخول الشخصيات",batchSize:"حجم الدفعة",waitSeconds:"مدة الانتظار (ث)",apply:"تطبيق",pause:"إيقاف الإدخال",resume:"استئناف",demo:"Demo",demoEnabled:"إدخال Demo تلقائياً",demoNames:"الأسماء (اسم في كل سطر)",focusedUser:"اللاعب المميز",save:"حفظ",playerRating:"تقييم لاعب",ratingPh:"0–100 (فارغ للحذف)",ratingCount:"{n} تقييم محفوظ",
+profiles:"المشاهد المحفوظة",profilesHint:"يحفظ قيم الكشاف والإضاءة والصوت على هذا الجهاز.",profileName:"اسم المشهد",saveScene:"حفظ المشهد",restore:"استعادة",del:"حذف",resetDefaults:"القيم الافتراضية",restored:"تمت استعادة القيم. اضغط تشغيل لإرسالها.",
+waitingAck:"ننتظر تأكيد Roblox…",done:"تم التنفيذ داخل Roblox",failed:"فشل",expired:"انتهت صلاحية الأمر",cancelled:"أُلغي الأمر",noReply:"لم يصل رد من Roblox بعد. راجع المراقبة.",busy:"هذا الأمر قيد التنفيذ",needLive:"اختر شخصية موجودة في الخريطة.",needOne:"اختر شخصية واحدة.",needPick:"حدد من 1 إلى 4 شخصيات.",needManual:"فعّل الوضع اليدوي أولاً.",saved:"تم الحفظ",badName:"اسم Roblox غير صالح (3–20: أحرف إنجليزية، أرقام، _)",
+offline:"تعذر الاتصال بـ Railway.",bridgeDown:"جسر Roblox غير متصل. افتح اللعبة وانتظر بضع ثوانٍ.",wrongPassword:"كلمة المرور غير صحيحة.",updated:"آخر تحديث"},
+en: {welcome:"Control Center",password:"Admin password",login:"Sign in",logout:"Sign out",characters:"Characters",events:"Events",dj:"DJ",monitor:"Monitor",settings:"Settings",
+automatic:"Automatic",manual:"Manual",hideExisting:"Hide current characters during manual mode",hold:"Hold after punishment",holdHint:"Character stays beside the line, the queue keeps moving",
+all:"All",line:"In map",waiting:"Waiting",held:"Held",parked:"Parked",redis:"TikTok queue",demoState:"Demo",picked:"Manual",frozen:"Frozen",hiddenState:"Hidden",
+selectAll:"Select all",selectNone:"Clear",selected:"selected",addName:"Roblox name for manual mode",add:"Add",admit:"Send into map",admitN:"Send {n} into map",
+noChars:"No characters here.",loading:"Loading…",show:"Show",hide:"Hide",freeze:"Freeze",unfreeze:"Unfreeze",more:"More",scan:"Scan",confetti:"Confetti",remove:"Remove",release:"Release",continue:"Continue",
+confirmRemove:"Remove {name} from the map?",confirmRemoveAll:"Remove all held characters?",
+target:"Target",everyone:"All characters",selectedChars:"Selected characters",torch:"Muzzle flashlight",brightness:"Brightness",range:"Range",angle:"Angle",beamWidth:"Beam width",flashDuration:"Flash duration (s)",flash:"Flash",on:"On",off:"Off",
+lighting:"Map lights",lightingDesc:"Turn all facility lights on or off.",horror:"Horror mode",horrorDesc:"Red light and fog. Turning it off restores the previous lighting.",restoreLight:"Natural light",
+spotlight:"Character spotlight",spotlightDesc:"A steady light on the target until you turn it off.",effects:"Effects",effectsDesc:"A short effect on the target.",scanTest:"Scan and rating",scanDesc:"Test the scan, or set a rating for one character.",rating:"Rating",run:"Run",applyRating:"Apply rating",
+punishment:"After punishment",punishmentDesc:"For held characters: back to the line, release, or remove.",freezeEvent:"Character freeze",freezeDesc:"Freezing the front character pauses their turn until you unfreeze.",door:"Door",open:"Open",close:"Close",audioEvents:"Sound in Roblox",play:"Play",stop:"Stop",
+noTrack:"No track",volume:"Volume",fadeSeconds:"Fade (s)",shuffle:"Shuffle",duck:"Duck music",duckHint:"Turn on during a voice message, off to restore",audioHere:"Music plays in this browser; the dance plays in Roblox.",
+library:"Library",addDance:"Add a dance",danceName:"Dance name",animationId:"Animation ID",audioFile:"Audio file (max 25MB)",startSec:"Start (s)",endSec:"End (0 = full)",robloxAnim:"Play animation by ID",robloxVolumes:"Roblox volume groups",emptyLibrary:"Library is empty.",playing:"Playing",paused:"Stopped",audioFailed:"Could not play the audio file",
+confirmDeleteDance:"Delete “{name}” from the library?",needDance:"Enter a name, an animation ID and a file or HTTPS link.",pickTrack:"Add a dance to the library first.",
+refresh:"Refresh",reconnectTikTok:"Reconnect TikTok",disconnectTikTok:"Disconnect TikTok",confirmDisconnect:"Disconnect TikTok?",commands:"Recent commands",tiktokEvents:"TikTok events",clearQueue:"Clear TikTok queue",confirmClear:"This deletes every viewer in the queue. Continue?",noCommands:"No commands.",noEvents:"No events.",cancel:"Cancel",
+server:"Railway",roblox:"Roblox",tiktok:"TikTok",latency:"Latency",inMap:"In map",waitingCount:"Waiting",queueCount:"TikTok queue",djState:"DJ",failedCount:"Failed commands",lastContact:"Last contact",
+admission:"Admission",batchSize:"Batch size",waitSeconds:"Wait time (s)",apply:"Apply",pause:"Pause admission",resume:"Resume",demo:"Demo",demoEnabled:"Add Demo characters automatically",demoNames:"Names (one per line)",focusedUser:"Focused player",save:"Save",playerRating:"Player rating",ratingPh:"0–100 (empty to delete)",ratingCount:"{n} saved ratings",
+profiles:"Saved scenes",profilesHint:"Saves flashlight, light and volume values on this device.",profileName:"Scene name",saveScene:"Save scene",restore:"Restore",del:"Delete",resetDefaults:"Reset to defaults",restored:"Values restored. Press On to send them.",
+waitingAck:"Waiting for Roblox to confirm…",done:"Done in Roblox",failed:"Failed",expired:"Command expired",cancelled:"Command cancelled",noReply:"No reply from Roblox yet. Check Monitor.",busy:"This command is still running",needLive:"Pick a character that is in the map.",needOne:"Pick one character.",needPick:"Select 1 to 4 characters.",needManual:"Turn on manual mode first.",saved:"Saved",badName:"Invalid Roblox name (3–20: letters, digits, _)",
+offline:"Cannot reach Railway.",bridgeDown:"Roblox bridge is offline. Open the game and wait a few seconds.",wrongPassword:"Wrong password.",updated:"Updated"},
+};
+let lang = store.get("rxdz-lang", "ar") === "en" ? "en" : "ar";
+const t = (k, v = {}) => (T[lang][k] ?? k).replace(/\{(\w+)\}/g, (_, x) => v[x]);
+
+let token = "";
+let S = { roster: [], game: null, online: false, queue: [], demo: {names: [], ratings: {}}, status: null, commands: [], results: [], events: [], dj: [], latency: null, serverOk: false, loaded: false };
+let filter = "all", selected = new Set(), expanded = null, customNames = [], timer = null, refreshing = false;
+const locks = new Set();
+
+function toast(msg, kind = "") {
+  const d = document.createElement("div");
+  d.className = "toast " + kind; d.textContent = msg;
+  $("toasts").append(d);
+  while ($("toasts").children.length > 3) $("toasts").firstChild.remove();
+  setTimeout(() => d.remove(), kind === "bad" ? 6000 : 3500);
 }
-$("loginForm").addEventListener("submit",async e=>{e.preventDefault();$("loginError").textContent="";const btn=e.submitter;btn.disabled=true;try{const d=await api("/api/admin/login",{method:"POST",body:{password:$("password").value},auth:false});adminToken=d.token||"";$("password").value="";dashboardView();await refreshAll();if(refreshTimer)clearInterval(refreshTimer);refreshTimer=setInterval(refreshAll,20000);}catch(err){$("loginError").textContent=err.message==="invalid_password"?"كلمة المرور غير صحيحة.":err.message;}finally{btn.disabled=false;}});
-$("logoutBtn").addEventListener("click",async()=>{try{await api("/api/admin/logout",{method:"POST"})}catch{}adminToken="";loginView();});
-$("refreshBtn").addEventListener("click",refreshAll);$("queueBtn").addEventListener("click",()=>loadQueue().catch(e=>notice(e.message,true)));$("eventsBtn").addEventListener("click",()=>loadEvents().catch(e=>notice(e.message,true)));
-$("reconnectBtn").addEventListener("click",async()=>{try{await api("/api/admin/tiktok/reconnect",{method:"POST",body:{}});notice("تم إرسال طلب إعادة الاتصال.");await refreshAll()}catch(e){notice(e.message,true)}});
-$("disconnectBtn").addEventListener("click",async()=>{if(!confirm("هل تريد فصل اتصال TikTok؟"))return;try{await api("/api/admin/tiktok/disconnect",{method:"POST",body:{}});notice("تم إرسال أمر فصل الاتصال.");await refreshAll()}catch(e){notice(e.message,true)}});
-$("clearQueueBtn").addEventListener("click",async()=>{if(!confirm("سيتم حذف جميع المشاهدين من قائمة الانتظار. هل تريد المتابعة؟"))return;try{await api("/api/admin/queue",{method:"DELETE"});notice("تم مسح قائمة الانتظار.");await refreshAll()}catch(e){notice(e.message,true)}});
-async function setDJ(playing){const activeId=playing?$("danceSelect").value:null;if(playing&&!activeId){notice("اختر رقصة أولاً.",true);return}try{await api("/api/admin/dj/control",{method:"PUT",body:{playing,activeId,action:playing?"play":"stop"}});notice(playing?"تم إرسال أمر تشغيل DJ.":"تم إرسال أمر إيقاف DJ.");await loadDJ();await loadStatus()}catch(e){notice(e.message,true)}}
-$("playDjBtn").addEventListener("click",()=>setDJ(true));$("stopDjBtn").addEventListener("click",()=>setDJ(false));
-let volumeDebounce;$("volumeRange").addEventListener("input",()=>{$("volumeValue").textContent=$("volumeRange").value+"%";clearTimeout(volumeDebounce);volumeDebounce=setTimeout(async()=>{try{await api("/api/admin/dj/volume",{method:"PUT",body:{volumePercent:Number($("volumeRange").value)}})}catch(e){notice(e.message,true)}},350)});
-$("addDanceBtn").addEventListener("click",async()=>{const name=$("danceName").value.trim(),animationId=$("animationId").value.trim(),file=$("danceAudio").files[0],audioUrl=$("danceAudioUrl").value.trim();if(!name||!animationId||(!file&&!/^https:\/\//i.test(audioUrl))){notice("أدخل اسم الرقصة ورقم الحركة وارفع ملفاً صوتياً أو رابط HTTPS.",true);return}const btn=$("addDanceBtn");btn.disabled=true;try{let audioFile="",audioName="";if(file){const up=await api("/api/admin/dj/upload",{method:"POST",body:file,raw:true,contentType:file.type||"application/octet-stream"});audioFile=up.filename;audioName=file.name;}const item={id:crypto.randomUUID(),name,animationId,audioName,audioFile,audioUrl,startSeconds:Number($("startSeconds").value)||0,endSeconds:Number($("endSeconds").value)||0};const next=[...djItems,item];await api("/api/admin/dj",{method:"PUT",body:{items:next}});djItems=next;renderDJ();$("danceName").value="";$("animationId").value="";$("danceAudio").value="";$("danceAudioUrl").value="";$("startSeconds").value="0";$("endSeconds").value="0";notice("تمت إضافة الرقصة وحفظ المكتبة.");await loadStatus();}catch(e){notice("تعذرت إضافة الرقصة: "+e.message,true)}finally{btn.disabled=false;}});
-async function deleteDance(index){const item=djItems[index];if(!item||!confirm("حذف الرقصة «"+item.name+"» من المكتبة؟"))return;try{const next=djItems.filter((_,i)=>i!==index);await api("/api/admin/dj",{method:"PUT",body:{items:next}});if(item.audioFile)await api("/api/admin/dj/audio/"+encodeURIComponent(item.audioFile),{method:"DELETE"}).catch(()=>{});djItems=next;renderDJ();await loadStatus();notice("تم حذف الرقصة.");}catch(e){notice("تعذر حذف الرقصة: "+e.message,true)}}
-$("saveDemoBtn").addEventListener("click",async()=>{const names=$("demoNames").value.split(/[\n,]+/).map(x=>x.trim()).filter(Boolean);if(!names.length){notice("يجب إضافة اسم لاعب واحد على الأقل.",true);return}if(names.some(x=>!/^[A-Za-z0-9_]{3,20}$/.test(x))){notice("أسماء Demo يجب أن تكون من 3 إلى 20 حرفاً إنجليزياً أو رقماً أو _.",true);return}const focusedUser=$("focusedUser").value.trim();if(focusedUser&&!/^[A-Za-z0-9_]{3,20}$/.test(focusedUser)){notice("اسم اللاعب المميز غير صالح.",true);return}try{const d=await api("/api/admin/config",{method:"PUT",body:{enabled:$("demoEnabled").checked,names,ratings:demoConfig.ratings||{},focusedUser:focusedUser||null}});demoConfig=d.config;notice("تم حفظ إعدادات Demo على الخادم.");await loadStatus()}catch(e){notice("تعذر حفظ إعدادات Demo: "+e.message,true)}});
-$("saveRatingBtn").addEventListener("click",async()=>{const target=$("ratingTarget").value.trim(),raw=$("ratingPercent").value;if(!target||!/^[A-Za-z0-9_]{3,20}$/.test(target)){notice("أدخل اسم Roblox صالحاً.",true);return}if(raw!==""&&(!Number.isFinite(Number(raw))||Number(raw)<0||Number(raw)>100)){notice("التقييم يجب أن يكون بين 0 و100.",true);return}try{const d=await api("/api/admin/demo/spotlight",{method:"PUT",body:{ratingTarget:target,ratingPercent:raw===""?null:Number(raw)}});demoConfig.ratings=d.ratings||{};$("ratingSummary").textContent=Object.keys(demoConfig.ratings).length+" لاعب لديه تقييم محفوظ.";notice(raw===""?"تم حذف تقييم اللاعب.":"تم حفظ تقييم اللاعب.");}catch(e){notice("تعذر حفظ التقييم: "+e.message,true)}});
-async function loadRobloxRoster(){
-  const d=await api("/api/admin/roblox/characters");
-  liveCharacters=Array.isArray(d.characters)?d.characters:[];
-  // The character hub is the single source of target selection; no second dropdown.
-  $("robloxRosterState").textContent=d.online
-    ? "الخريطة متصلة — "+liveCharacters.length+" شخصية موجودة حالياً."
-    : "لا يوجد تحديث حديث من خادم Roblox. افتح الخريطة وانتظر اتصالها.";
-  renderCharacterHub();
+
+async function api(path, { method = "GET", body, raw = false, contentType } = {}) {
+  const headers = {};
+  if (!raw) headers["Content-Type"] = "application/json";
+  if (contentType) headers["Content-Type"] = contentType;
+  if (token) headers.Authorization = "Bearer " + token;
+  const res = await fetch(API + path, { method, headers, credentials: "include", body: body === undefined ? undefined : raw ? body : JSON.stringify(body) });
+  let data = {}; try { data = await res.json(); } catch {}
+  if (!res.ok) { const e = new Error(data.detail || data.error || "http_" + res.status); e.status = res.status; throw e; }
+  return data;
 }
-function selectCharacter(username,displayName,status){
-  if(!username)return;
-  selectedCharacter={username,displayName:displayName||username,status};
-  $("selectedCharacterLabel").textContent=(displayName||username)+" (@"+username+")";
-  $("selectedCharacterState").textContent=status==="live"?"متصلة داخل الخريطة — يمكن إرسال الأوامر الآن.":status==="waiting"?"في قائمة الانتظار — انتظر حتى تظهر في الخريطة قبل تنفيذ الأوامر.":"اسم Demo — لا يمكن التحكم به حتى يظهر في الخريطة.";
-  const live=status==="live";$("selectedCharacterBadge").textContent=live?"متصلة":status==="waiting"?"في الانتظار":"Demo";
-  $("selectedCharacterBadge").className="pill "+(live?"ok":"warn");
-  renderCharacterHub();
-}
-function renderPicker(rootId,items,status){
-  const root=$(rootId);if(!root)return;
-  if(!items.length){root.className="picker-list empty";root.textContent=status==="live"?"لا توجد شخصيات داخل الخريطة.":status==="waiting"?"قائمة الانتظار فارغة.":"لا توجد أسماء Demo محفوظة.";return;}
-  root.className="picker-list";
-  root.innerHTML=items.map(x=>{const username=x.username||x.roblox||"",name=x.displayName||x.roblox||username;const active=selectedCharacter?.username===username;return '<button type="button" class="picker-card '+(active?"selected":"")+'" data-pick="'+safe(username)+'"><span class="avatar-dot">'+safe((name||"?").slice(0,1).toUpperCase())+'</span><span class="picker-meta"><b>'+safe(name)+'</b><small>'+(status==="live"?"داخل الخريطة":status==="waiting"?"@"+safe(x.tiktok||"TikTok")+" · ينتظر الدخول":"قائمة Demo")+'</small></span><span class="picker-state">'+(active?"محدد":"اختيار")+'</span></button>';}).join("");
-  root.querySelectorAll("[data-pick]").forEach(b=>b.addEventListener("click",()=>{const item=items.find(x=>(x.username||x.roblox)===b.dataset.pick);selectCharacter(b.dataset.pick,item?.displayName||item?.roblox||b.dataset.pick,status);}));
-}
-function renderCharacterHub(){
-  renderPicker("livePickerList",liveCharacters,"live");
-  renderPicker("queuePickerList",queuedViewers,"waiting");
-  renderPicker("demoPickerList",(demoConfig.names||[]).map(username=>({username,displayName:username})),"demo");
-  $("livePickerCount").textContent=liveCharacters.length;$("queuePickerCount").textContent=queuedViewers.length;$("demoPickerCount").textContent=(demoConfig.names||[]).length;
-  if(selectedCharacter){const live=liveCharacters.some(x=>x.username.toLowerCase()===selectedCharacter.username.toLowerCase());const queued=queuedViewers.some(x=>(x.roblox||"").toLowerCase()===selectedCharacter.username.toLowerCase());const demo=(demoConfig.names||[]).some(x=>x.toLowerCase()===selectedCharacter.username.toLowerCase());if(live){selectedCharacter.status="live";manualAdmissions.delete(selectedCharacter.username.toLowerCase());}else if(queued)selectedCharacter.status="waiting";else if(manualAdmissions.has(selectedCharacter.username.toLowerCase()))selectedCharacter.status="admitting";else if(demo)selectedCharacter.status="demo";selectCharacterStateOnly();}
-}
-function selectCharacterStateOnly(){const s=selectedCharacter.status;$("selectedCharacterState").textContent=s==="live"?"داخل الخريطة — الأوامر جاهزة.":s==="waiting"?"في قائمة الانتظار — سيُدخلها نظام البث عند وصول دورها.":s==="admitting"?"تم إرسال طلب الإدخال — ننتظر ظهور الشخصية داخل الخريطة.":"شخصية Demo — اضغط «إدخال الشخصية» لإدخالها وحدها."; $("selectedCharacterBadge").textContent=s==="live"?"متصلة":s==="waiting"?"انتظار":s==="admitting"?"جارٍ الإدخال":"Demo";$("selectedCharacterBadge").className="pill "+(s==="live"?"ok":"warn");}
-function selectedRobloxTarget(){return selectedCharacter?.username||"none";}
-async function loadRobloxCommands(){
-  const root=$("robloxCommandList");
-  if(!root)return;
-  const d=await api("/api/admin/roblox/commands?limit=20");
-  const rows=[...(d.results||[]).map(x=>({...x,displayStatus:x.status})),...(d.commands||[]).map(x=>({...x,displayStatus:"pending"}))].slice(0,30);
-  if(!rows.length){root.className="list empty";root.textContent="لا توجد أوامر مسجلة بعد.";return;}
-  root.className="list";
-  root.innerHTML=rows.map(x=>'<div class="item"><div><b>'+safe(x.type||"Roblox command")+'</b><small>'+safe(x.message||x.createdAt||x.completedAt||"")+'</small></div><span class="pill '+(x.displayStatus==="completed"?"ok":x.displayStatus==="failed"?"bad":"warn")+'">'+safe(x.displayStatus||"pending")+'</span></div>').join("");
-}
-async function sendRobloxCommand(type,payload){
-  try{
-    const d=await api("/api/admin/roblox/commands",{method:"POST",body:{type,payload}});
-    const id=d.command?.id;
-    notice("وصل الأمر إلى الخادم — جارٍ انتظار تأكيد Roblox…");
-    if(!id){await loadRobloxCommands();return false;}
-    for(let attempt=0;attempt<20;attempt++){
-      await new Promise(resolve=>setTimeout(resolve,1000));
-      const state=await api("/api/admin/roblox/commands?limit=30");
-      const result=(state.results||[]).find(x=>x.commandId===id);
-      if(result){
-        await loadRobloxCommands();
-        if(result.status==="completed"){notice("تم تنفيذ الأمر داخل Roblox: "+(result.message||type));return true;}
-        notice("Roblox رفض تنفيذ الأمر: "+(result.message||"سبب غير محدد"),true);return false;
-      }
+
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+// Success is shown only after Roblox acknowledges the command.
+async function cmd(type, payload = {}) {
+  const key = type + JSON.stringify(payload);
+  if (locks.has(key)) { toast(t("busy"), "wait"); return false; }
+  locks.add(key);
+  try {
+    const requestId = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, "0")).join("");
+    const d = await api("/api/admin/roblox/commands", { method: "POST", body: { type, payload, requestId } });
+    const id = d.command?.id;
+    toast(t("waitingAck"), "wait");
+    for (let i = 0; i < 30; i++) {
+      await sleep(1000);
+      const s = await api("/api/admin/roblox/commands?limit=30");
+      S.commands = s.commands || []; S.results = s.results || []; renderMonitor();
+      const r = S.results.find(x => x.commandId === id);
+      if (!r) continue;
+      if (r.status === "completed") { toast(t("done") + (r.message ? " · " + r.message : ""), "ok"); loadRoster().catch(() => {}); return true; }
+      toast(r.status === "failed" ? t("failed") + ": " + (r.message || type) : t(r.status), "bad");
+      return false;
     }
-    await loadRobloxCommands();
-    notice("الأمر ما زال ينتظر رد الخريطة. لا تعِد الضغط الآن؛ تأكد أن خادم Roblox مفتوح ومتصل.",true);
+    toast(t("noReply"), "bad"); return false;
+  } catch (e) {
+    if (e.status === 401) signedOut(); else toast(t("failed") + ": " + e.message, "bad");
     return false;
-  }catch(e){notice("تعذر إرسال/تأكيد أمر Roblox: "+e.message,true);return false;}
+  } finally { locks.delete(key); }
 }
-function bindAudioGroup(group,rangeId,valueId,buttonId){
-  const range=$(rangeId),value=$(valueId),button=$(buttonId);
-  range.addEventListener("input",()=>{value.textContent=range.value+"%";});
-  button.addEventListener("click",()=>sendRobloxCommand("audio.groupVolume",{group,volume:Number(range.value)/100}));
+
+function characters() {
+  const out = new Map();
+  const put = (name, row) => { const k = name.toLowerCase(); if (!out.has(k)) out.set(k, { key: k, username: name, ...row }); };
+  S.roster.forEach(c => put(c.username, { displayName: c.displayName, state: c.state || "line", source: c.source || "tiktok", frozen: c.frozen, hidden: c.hidden, spotlight: c.spotlight }));
+  S.queue.forEach(q => q.roblox && put(q.roblox, { displayName: q.roblox, state: "redis", source: "tiktok", tiktok: q.tiktok }));
+  customNames.forEach(n => put(n, { displayName: n, state: "picked", source: "manual" }));
+  (S.demo.names || []).forEach(n => put(n, { displayName: n, state: "demoState", source: "demo" }));
+  return [...out.values()];
 }
-$("playRobloxAudioBtn").addEventListener("click",()=>sendRobloxCommand("audio.play",{key:$("robloxAudioKey").value,volume:1}));
-bindAudioGroup("sfx","sfxVolume","sfxVolumeValue","setSfxVolumeBtn");
-bindAudioGroup("ui","uiVolume","uiVolumeValue","setUiVolumeBtn");
-bindAudioGroup("amb","ambVolume","ambVolumeValue","setAmbVolumeBtn");
-$("robloxDjPlayBtn").addEventListener("click",()=>{
-  const id=$("robloxAnimationId").value.trim();
-  if(!/^\d{1,24}$/.test(id)||Number(id)<=0){notice("أدخل رقم Animation ID صحيحاً.",true);return;}
-  sendRobloxCommand("dj.play",{animationId:id});
-});
-$("robloxDjStopBtn").addEventListener("click",()=>sendRobloxCommand("dj.stop",{}));
-function setRobloxVisibility(visible){
-  const target=selectedRobloxTarget();
-  if(target==="none"){notice("اختر شخصية أولاً.",true);return;}
-  if(target!=="all"&&selectedCharacter?.status!=="live"){notice("هذه الشخصية ليست داخل الخريطة بعد. ستظهر قابلة للتحكم عند دخولها.",true);return;}
-  sendRobloxCommand("character.visibility",{target,visible});
+
+function renderChars() {
+  const list = characters();
+  const keys = new Set(list.map(c => c.key));
+  selected.forEach(k => keys.has(k) || selected.delete(k));
+  const groups = ["all", "line", "waiting", "held", "parked", "redis", "demoState", "picked"];
+  $("filters").innerHTML = groups.map(g => {
+    const n = g === "all" ? list.length : list.filter(c => c.state === g).length;
+    if (!n && ["parked", "picked"].includes(g)) return "";
+    return `<button data-filter="${g}" class="${g === filter ? "on" : ""}">${t(g)}<b>${n}</b></button>`;
+  }).join("");
+  const shown = list.filter(c => filter === "all" || c.state === filter);
+  const root = $("charList");
+  if (!S.loaded) root.innerHTML = `<div class="loading">${t("loading")}</div>`;
+  else if (!shown.length) root.innerHTML = `<div class="empty">${t("noChars")}</div>`;
+  else root.innerHTML = shown.map(c => {
+    const inMap = c.state === "line", held = c.state === "held";
+    const b = (act, icon, label, on = false, enabled = inMap || held) => `<button class="btn${on ? " act" : ""}" data-act="${act}" title="${t(label)}" aria-label="${t(label)}" ${enabled ? "" : "disabled"}>${icon}</button>`;
+    let extra = "";
+    if (held) extra = `<div class="acts"><button class="btn txt" data-act="continue">${t("continue")}</button><button class="btn txt primary" data-act="release">${t("release")}</button><button class="btn txt danger" data-act="heldRemove">${t("remove")}</button></div>`;
+    else if (expanded === c.key) extra = `<div class="more"><button class="btn small" data-act="scan" ${inMap ? "" : "disabled"}>📟 ${t("scan")}</button><button class="btn small" data-act="confetti" ${inMap ? "" : "disabled"}>🎆 ${t("confetti")}</button><button class="btn small danger" data-act="remove" ${["line", "waiting", "parked"].includes(c.state) ? "" : "disabled"}>🗑 ${t("remove")}</button></div>`;
+    const sub = [c.displayName && c.displayName !== c.username ? "@" + c.username : "", c.source === "demo" ? "Demo" : c.source === "manual" ? "Manual" : "TikTok" + (c.tiktok ? " @" + c.tiktok : ""), c.frozen && !held ? t("frozen") : "", c.hidden ? t("hiddenState") : ""].filter(Boolean).join(" · ");
+    return `<article class="char${selected.has(c.key) ? " sel" : ""}" data-key="${esc(c.key)}">
+      <div class="head"><input type="checkbox" data-act="select" ${selected.has(c.key) ? "checked" : ""}>
+        <div class="who"><b>${esc(c.displayName || c.username)}</b><small>${esc(sub)}</small></div>
+        <span class="tag ${c.frozen && inMap ? "frozen" : c.state}">${t(c.frozen && inMap ? "frozen" : c.state)}</span></div>
+      <div class="acts">${b("vis", c.hidden ? "👁" : "🙈", c.hidden ? "show" : "hide", c.hidden)}${b("freeze", c.frozen && !held ? "▶️" : "❄️", c.frozen ? "unfreeze" : "freeze", c.frozen && !held, inMap)}${b("light", "🔦", "spotlight", c.spotlight)}${b("more", "⋯", "more", expanded === c.key, true)}</div>${extra}
+    </article>`;
+  }).join("");
+  $("selCount").textContent = selected.size ? selected.size + " " + t("selected") : "";
+  $("bulk").classList.toggle("hidden", !selected.size);
+  if (selected.size) {
+    const names = list.filter(c => selected.has(c.key)).map(c => c.username);
+    $("bulkPreview").textContent = names.join(" · ");
+    $("admitBtn").textContent = t("admitN", { n: names.length });
+    $("admitBtn").classList.toggle("hidden", !S.game?.manual);
+  }
+  const manual = !!S.game?.manual;
+  document.querySelectorAll("#modeSeg button").forEach(x => x.classList.toggle("on", (x.dataset.mode === "manual") === manual));
+  if (!$("holdSwitch").disabled) $("holdSwitch").checked = !!S.game?.hold;
+  renderTargets();
 }
-$("showRobloxCharactersBtn").addEventListener("click",()=>setRobloxVisibility(true));
-$("hideRobloxCharactersBtn").addEventListener("click",()=>setRobloxVisibility(false));
-$("triggerRobloxEffectBtn").addEventListener("click",()=>{
-  const target=selectedRobloxTarget();
-  if(target==="none"){notice("اختر شخصية أولاً.",true);return;}
-  if(target!=="all"&&selectedCharacter?.status!=="live"){notice("انتظر حتى تدخل الشخصية إلى الخريطة.",true);return;}
-  sendRobloxCommand("effect.trigger",{effect:$("robloxEffect").value,target});
-});
-function setCharacterFrozen(frozen){
-  const target=selectedRobloxTarget();
-  if(target==="none"||target==="all"||selectedCharacter?.status!=="live"){
-    notice("اختر شخصية واحدة موجودة داخل الخريطة أولاً.",true);
+
+function renderTargets() {
+  const sel = $("eventTarget"), cur = sel.value;
+  const opts = [["all", t("everyone")], ["@selected", t("selectedChars") + (selected.size ? ` (${selected.size})` : "")], ...S.roster.filter(c => ["line", "held"].includes(c.state || "line")).map(c => [c.username, c.displayName || c.username])];
+  if (document.activeElement === sel) return;
+  sel.innerHTML = opts.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join("");
+  if (opts.some(o => o[0] === cur)) sel.value = cur;
+}
+
+function targets() {
+  const v = $("eventTarget").value || "all";
+  if (v !== "@selected") return [v];
+  const list = characters().filter(c => selected.has(c.key) && ["line", "held"].includes(c.state)).map(c => c.username);
+  if (!list.length) toast(t("needLive"), "bad");
+  return list;
+}
+async function each(names, fn) { await Promise.all(names.map(fn)); }
+
+async function charAction(c, act) {
+  const target = c.username;
+  switch (act) {
+    case "select": selected.has(c.key) ? selected.delete(c.key) : selected.add(c.key); return renderChars();
+    case "more": expanded = expanded === c.key ? null : c.key; return renderChars();
+    case "vis": return cmd("character.visibility", { target, visible: !!c.hidden });
+    case "freeze": return cmd("character.freeze", { target, frozen: !c.frozen });
+    case "light": return cmd("character.spotlight", { target, enabled: !c.spotlight, brightness: +$("sBrightness").value, range: +$("sRange").value });
+    case "scan": return cmd("scanner.test", { target, rating: +$("scanRating").value });
+    case "confetti": return cmd("effect.trigger", { effect: "confetti", target });
+    case "continue": case "release": return cmd("hold.action", { target, action: act });
+    case "heldRemove": return confirm(t("confirmRemove", { name: target })) && cmd("hold.action", { target, action: "remove" });
+    case "remove": return confirm(t("confirmRemove", { name: target })) && cmd("character.remove", { target });
+  }
+}
+
+const torch = () => ({ brightness: +$("tBrightness").value, range: +$("tRange").value, angle: +$("tAngle").value, width: +$("tWidth").value });
+const EV = {
+  torchOn: () => cmd("torch.set", { enabled: true, ...torch(), duration: 0 }),
+  torchFlash: () => cmd("torch.set", { enabled: true, ...torch(), duration: +$("tDuration").value }),
+  torchOff: () => cmd("torch.set", { enabled: false, ...torch(), duration: 0 }),
+  lightsOn: () => cmd("lights.set", { enabled: true }), lightsOff: () => cmd("lights.set", { enabled: false }),
+  horrorOn: () => cmd("horror.set", { enabled: true }), horrorOff: () => cmd("horror.set", { enabled: false }),
+  doorOpen: () => cmd("door.set", { open: true }), doorClose: () => cmd("door.set", { open: false }),
+  sfx: () => cmd("audio.play", { key: $("sfxKey").value, volume: 1 }),
+  spotOn: () => each(targets(), target => cmd("character.spotlight", { target, enabled: true, brightness: +$("sBrightness").value, range: +$("sRange").value })),
+  spotOff: () => each(targets(), target => cmd("character.spotlight", { target, enabled: false })),
+  fxScan: () => each(targets(), target => cmd("effect.trigger", { effect: "scan", target })),
+  fxSpotlight: () => each(targets(), target => cmd("effect.trigger", { effect: "spotlight", target })),
+  fxConfetti: () => each(targets(), target => cmd("effect.trigger", { effect: "confetti", target })),
+  freezeOn: () => each(targets(), target => cmd("character.freeze", { target, frozen: true })),
+  freezeOff: () => each(targets(), target => cmd("character.freeze", { target, frozen: false })),
+  scan: () => each(targets(), target => cmd("scanner.test", { target, rating: +$("scanRating").value })),
+  rate: () => { const v = $("eventTarget").value; if (v === "all" || v === "@selected") return toast(t("needOne"), "bad"); return cmd("character.rating", { target: v, rating: +$("scanRating").value }); },
+  heldContinue: () => each(targets(), target => cmd("hold.action", { target, action: "continue" })),
+  heldRelease: () => each(targets(), target => cmd("hold.action", { target, action: "release" })),
+  heldRemove: () => { const l = targets(); if (l.length && confirm(l[0] === "all" ? t("confirmRemoveAll") : t("confirmRemove", { name: l.join(", ") }))) return each(l, target => cmd("hold.action", { target, action: "remove" })); },
+};
+
+async function bulk(kind) {
+  const list = characters().filter(c => selected.has(c.key));
+  if (kind === "admit") {
+    if (!S.game?.manual) return toast(t("needManual"), "bad");
+    if (list.length < 1 || list.length > 4) return toast(t("needPick"), "bad");
+    if (await cmd("manual.admit", { usernames: list.map(c => c.username) })) { selected.clear(); renderChars(); }
     return;
   }
-  sendRobloxCommand("character.freeze",{target,frozen});
+  const live = list.filter(c => ["line", "held"].includes(c.state)).map(c => c.username);
+  if (!live.length) return toast(t("needLive"), "bad");
+  const make = {
+    hide: target => cmd("character.visibility", { target, visible: false }),
+    show: target => cmd("character.visibility", { target, visible: true }),
+    freeze: target => cmd("character.freeze", { target, frozen: true }),
+    unfreeze: target => cmd("character.freeze", { target, frozen: false }),
+    light: target => cmd("character.spotlight", { target, enabled: true, brightness: +$("sBrightness").value, range: +$("sRange").value }),
+    lightoff: target => cmd("character.spotlight", { target, enabled: false }),
+  }[kind];
+  await each(live, make);
 }
-$("freezeSelectedCharacterBtn").addEventListener("click",()=>setCharacterFrozen(true));
-$("unfreezeSelectedCharacterBtn").addEventListener("click",()=>setCharacterFrozen(false));
-function setCharacterSpotlight(enabled){
-  const target=selectedRobloxTarget();
-  if(target==="none"||target==="all"){notice("اختر شخصية واحدة فقط للتحكم بكشافها.",true);return;}if(selectedCharacter?.status!=="live"){notice("انتظر حتى تظهر الشخصية داخل الخريطة.",true);return;}
-  sendRobloxCommand("character.spotlight",{target,enabled,brightness:Number($("spotlightBrightness").value),range:Number($("spotlightRange").value)});
+
+function renderChips() {
+  const tk = S.status?.tiktok?.state;
+  const chip = (label, cls) => `<span class="chip ${cls}"><i></i>${label}</span>`;
+  $("chips").innerHTML = token || S.loaded ? chip(t("server"), S.serverOk ? "ok" : "bad") + chip(t("roblox"), S.online ? "ok" : "bad") + chip(t("tiktok"), tk === "connected" ? "ok" : ["connecting", "offline"].includes(tk) ? "warn" : "bad") : "";
+  const al = !S.loaded ? "" : !S.serverOk ? t("offline") : !S.online ? t("bridgeDown") : "";
+  $("alert").textContent = al; $("alert").classList.toggle("hidden", !al);
 }
-$("spotlightBrightness").addEventListener("input",()=>{$("spotlightBrightnessValue").textContent=$("spotlightBrightness").value;});
-$("spotlightRange").addEventListener("input",()=>{$("spotlightRangeValue").textContent=$("spotlightRange").value;});
-$("spotlightOnBtn").addEventListener("click",()=>setCharacterSpotlight(true));
-$("spotlightOffBtn").addEventListener("click",()=>setCharacterSpotlight(false));
-$("refreshRobloxCommandsBtn").addEventListener("click",()=>loadRobloxCommands().catch(e=>notice(e.message,true)));
-function loadControlPrefs(){try{const p=JSON.parse(localStorage.getItem("rxdz-control-prefs")||"{}");if(p.brightness!==undefined)$("spotlightBrightness").value=p.brightness;if(p.range!==undefined)$("spotlightRange").value=p.range;if(p.batchSize!==undefined)$("admissionBatchSize").value=p.batchSize;$("spotlightBrightnessValue").textContent=$("spotlightBrightness").value;$("spotlightRangeValue").textContent=$("spotlightRange").value;}catch{}}
-$("saveControlPrefsBtn").addEventListener("click",()=>{localStorage.setItem("rxdz-control-prefs",JSON.stringify({brightness:$("spotlightBrightness").value,range:$("spotlightRange").value,batchSize:$("admissionBatchSize").value}));notice("تم حفظ إعدادات لوحة التحكم على هذا الجهاز.");});
-loadControlPrefs();
 
-$("refreshCharacterHubBtn").addEventListener("click",()=>Promise.all([loadQueue(),loadRobloxRoster(),loadDemo()]).then(()=>notice("تم تحديث قوائم الشخصيات.")).catch(e=>notice(e.message,true)));
-$("admitSelectedCharacterBtn").addEventListener("click",async()=>{const item=selectedCharacter;if(!item||item.status!=="demo"){notice("اختر شخصية Demo من القائمة أولاً.",true);return;}const ok=await sendRobloxCommand("character.admit",{username:item.username});if(ok){manualAdmissions.add(item.username.toLowerCase());item.status="admitting";selectCharacterStateOnly();}});
-$("horrorModeOnBtn").addEventListener("click",()=>sendRobloxCommand("horror.set",{enabled:true}));
-$("horrorModeOffBtn").addEventListener("click",()=>sendRobloxCommand("horror.set",{enabled:false}));
-$("openDoorBtn").addEventListener("click",()=>sendRobloxCommand("door.set",{open:true}));
-$("closeDoorBtn").addEventListener("click",()=>sendRobloxCommand("door.set",{open:false}));
-$("lightsOnBtn").addEventListener("click",()=>sendRobloxCommand("lights.set",{enabled:true}));
-$("lightsOffBtn").addEventListener("click",()=>sendRobloxCommand("lights.set",{enabled:false}));
-$("scannerTestBtn").addEventListener("click",()=>{
-  const raw=$("scannerRating").value, rating=Number(raw);
-  if(!Number.isInteger(rating)||rating<0||rating>100){notice("التقييم يجب أن يكون بين 0 و100.",true);return;}
-  sendRobloxCommand("scanner.test",{target:selectedRobloxTarget(),rating});
-});
-$("saveAdmissionBtn").addEventListener("click",()=>sendRobloxCommand("admission.config",{batchSize:Number($("admissionBatchSize").value)}));
-$("pauseAdmissionBtn").addEventListener("click",()=>sendRobloxCommand("admission.config",{paused:true}));
-$("resumeAdmissionBtn").addEventListener("click",()=>sendRobloxCommand("admission.config",{paused:false}));
-$("applySelectedRatingBtn").addEventListener("click",()=>{
-  const target=selectedRobloxTarget(),rating=Number($("selectedRating").value);
-  if(!target||target==="none"||target==="all"){notice("اختر شخصية واحدة من القائمة أولاً.",true);return;}
-  if(!Number.isInteger(rating)||rating<0||rating>100){notice("التقييم يجب أن يكون بين 0 و100.",true);return;}
-  sendRobloxCommand("character.rating",{target,rating});
-});
-
-
-function activateTab(tabName){
-  const buttons=[...document.querySelectorAll("#tabButtons button[data-tab]")];
-  const panels=[...document.querySelectorAll("#dashboardView [data-panel]")];
-  if(!buttons.some(button=>button.dataset.tab===tabName))return;
-  buttons.forEach(button=>{
-    const active=button.dataset.tab===tabName;
-    button.classList.toggle("active",active);
-    button.setAttribute("aria-selected",String(active));
-    button.setAttribute("tabindex",active?"0":"-1");
-  });
-  panels.forEach(panel=>{
-    const active=panel.dataset.panel===tabName;
-    panel.classList.toggle("hidden",!active);
-    panel.setAttribute("aria-hidden",String(!active));
-  });
+function renderMonitor() {
+  const stat = (k, v) => `<div class="stat"><small>${t(k)}</small><b>${esc(v ?? "—")}</b></div>`;
+  const count = (s) => S.roster.filter(c => (c.state || "line") === s).length;
+  $("stats").innerHTML = stat("server", S.serverOk ? "✓" : "✕") + stat("roblox", S.online ? "✓" : "✕") + stat("tiktok", S.status?.tiktok?.state) + stat("latency", S.latency != null ? S.latency + " ms" : null) +
+    stat("inMap", count("line")) + stat("waitingCount", count("waiting")) + stat("queueCount", S.status?.queue?.count) + stat("djState", S.status?.dj ? t(S.status.dj.playing ? "playing" : "paused") : null) +
+    stat("held", count("held")) + stat("failedCount", S.results.filter(r => ["failed", "expired"].includes(r.status)).length) + stat("lastContact", S.updatedAt ? new Date(S.updatedAt).toLocaleTimeString(lang) : null);
+  const rows = [...S.commands.map(c => ({ id: c.id, type: c.type, status: c.state || "queued", message: "", at: c.createdAt })), ...S.results.map(r => ({ id: r.commandId, type: r.type, status: r.status, message: r.message, at: r.completedAt }))].slice(0, 40);
+  $("cmdList").innerHTML = rows.length ? rows.map(r => `<div class="item"><div><b dir="ltr">${esc(r.type || r.id)}</b><small>${esc(r.at ? new Date(r.at).toLocaleTimeString(lang) : "")} ${esc(r.message || "")}</small></div><span class="st ${esc(r.status)}">${esc(r.status)}</span>${r.status === "queued" ? `<button class="btn small" data-cancel="${esc(r.id)}">${t("cancel")}</button>` : ""}</div>`).join("") : `<div class="empty">${t("noCommands")}</div>`;
+  $("eventList").innerHTML = S.events.length ? S.events.slice(0, 15).map(e => `<div class="item"><div><b>${esc(e.tiktok)}</b><small>${esc(e.comment || e.status)}</small></div><span class="st">${esc(e.status)}</span></div>`).join("") : `<div class="empty">${t("noEvents")}</div>`;
 }
-document.querySelectorAll("#tabButtons button[data-tab]").forEach(button=>{
-  button.type="button";
-  button.addEventListener("click",event=>{
-    event.preventDefault();
-    activateTab(button.dataset.tab);
-  });
-  button.addEventListener("keydown",event=>{
-    if(event.key!=="Enter"&&event.key!==" ")return;
-    event.preventDefault();
-    activateTab(button.dataset.tab);
-  });
-});
-activateTab("overview");
-(async()=>{try{const d=await api("/api/admin/me");if(d.authenticated){dashboardView();await refreshAll();refreshTimer=setInterval(refreshAll,20000)}else loginView()}catch{loginView()}})();
+
+async function loadRoster() {
+  const d = await api("/api/admin/roblox/characters");
+  S.online = !!d.online; S.roster = d.characters || []; S.game = d.game || null; S.updatedAt = d.updatedAt;
+  renderChars(); renderChips();
+}
+async function refresh() {
+  if (refreshing || document.hidden) return;
+  refreshing = true;
+  const t0 = performance.now();
+  try {
+    const rs = await Promise.allSettled([
+      api("/api/admin/status").then(d => { S.status = d; S.serverOk = true; S.latency = Math.round(performance.now() - t0); }),
+      api("/api/admin/queue?limit=50").then(d => { S.queue = d.viewers || []; }),
+      api("/api/admin/events?limit=30").then(d => { S.events = d.events || []; }),
+      api("/api/admin/roblox/commands?limit=30").then(d => { S.commands = d.commands || []; S.results = d.results || []; }),
+      loadRoster(),
+    ]);
+    if (rs.some(r => r.status === "rejected" && r.reason.status === 401)) return signedOut();
+    if (rs[0].status === "rejected") S.serverOk = false;
+    S.loaded = true;
+    $("lastUpdate").textContent = t("updated") + " " + new Date().toLocaleTimeString(lang);
+    renderChars(); renderMonitor(); renderChips();
+  } finally { refreshing = false; }
+}
+
+/* ---------- DJ: music in this browser, dance in Roblox ---------- */
+const player = $("player");
+let track = -1, fadeTimer = null, djLoaded = false;
+const baseVolume = () => ($("djVolume").value / 100) * ($("duck").checked ? 0.2 : 1);
+function fadeTo(to, seconds, done) {
+  clearInterval(fadeTimer);
+  const from = player.volume, start = Date.now();
+  if (seconds <= 0) { player.volume = to; done && done(); return; }
+  fadeTimer = setInterval(() => {
+    const k = Math.min(1, (Date.now() - start) / (seconds * 1000));
+    player.volume = from + (to - from) * k;
+    if (k >= 1) { clearInterval(fadeTimer); done && done(); }
+  }, 50);
+}
+function renderDJ() {
+  $("djList").innerHTML = S.dj.length ? S.dj.map((x, i) => `<div class="item"><div><b>${esc(x.name)}</b><small dir="ltr">${esc(x.animationId)} · ${esc(x.audioName || x.audioFile || x.audioUrl)}</small></div><button class="btn small primary" data-play="${i}">▶</button><button class="btn small danger" data-del="${i}">✕</button></div>`).join("") : `<div class="empty">${t("emptyLibrary")}</div>`;
+  $("trackName").textContent = S.dj[track]?.name || t("noTrack");
+  $("trackState").textContent = track >= 0 && !player.paused ? t("playing") : t("paused");
+  $("playBtn").textContent = player.paused ? "▶" : "⏸";
+}
+async function loadDJ() {
+  const d = await api("/api/admin/dj");
+  S.dj = d.items || [];
+  if (!djLoaded) { $("djVolume").value = Math.round((d.control?.volume ?? .85) * 100); syncOutputs(); djLoaded = true; }
+  renderDJ();
+}
+let djBusy = false;
+async function playTrack(i) {
+  if (djBusy) return toast(t("busy"), "wait");
+  if (!S.dj.length) return toast(t("pickTrack"), "bad");
+  djBusy = true;
+  track = (i + S.dj.length) % S.dj.length;
+  const x = S.dj[track];
+  player.src = x.audioFile ? API + "/media/" + encodeURIComponent(x.audioFile) : x.audioUrl;
+  player.volume = 0;
+  const started = player.play().then(() => { player.currentTime = x.startSeconds || 0; fadeTo(baseVolume(), +$("djFade").value); }).catch(() => toast(t("audioFailed"), "bad"));
+  try { await api("/api/admin/dj/control", { method: "PUT", body: { playing: true, activeId: x.id, action: "play" } }); }
+  catch (e) { toast(t("failed") + ": " + e.message, "bad"); }
+  await started; djBusy = false; renderDJ();
+}
+function nextTrack(step = 1) {
+  if ($("shuffle").checked && S.dj.length > 1) { let n; do { n = Math.floor(Math.random() * S.dj.length); } while (n === track); return playTrack(n); }
+  playTrack(track + step);
+}
+async function stopTrack() {
+  fadeTo(0, +$("djFade").value, () => { player.pause(); renderDJ(); });
+  try { await api("/api/admin/dj/control", { method: "PUT", body: { playing: false, activeId: null, action: "stop" } }); } catch (e) { toast(t("failed") + ": " + e.message, "bad"); }
+}
+player.addEventListener("ended", () => nextTrack());
+player.addEventListener("timeupdate", () => { const x = S.dj[track]; if (x && x.endSeconds > 0 && player.currentTime >= x.endSeconds && !djBusy) nextTrack(); });
+["play", "pause"].forEach(e => player.addEventListener(e, renderDJ));
+$("playBtn").onclick = () => { if (track < 0) return playTrack(0); if (player.paused) { player.play(); fadeTo(baseVolume(), 0.3); } else player.pause(); };
+$("stopBtn").onclick = stopTrack;
+$("nextBtn").onclick = () => nextTrack(1);
+$("prevBtn").onclick = () => playTrack(track - 1);
+$("duck").onchange = () => fadeTo(baseVolume(), 0.6);
+let volTimer;
+$("djVolume").oninput = () => {
+  if (!player.paused) { clearInterval(fadeTimer); player.volume = baseVolume(); }
+  clearTimeout(volTimer);
+  volTimer = setTimeout(() => api("/api/admin/dj/volume", { method: "PUT", body: { volumePercent: +$("djVolume").value } }).catch(e => toast(e.message, "bad")), 350);
+};
+$("djList").onclick = async (e) => {
+  const p = e.target.closest("[data-play]"), d = e.target.closest("[data-del]");
+  if (p) return playTrack(+p.dataset.play);
+  if (!d) return;
+  const item = S.dj[+d.dataset.del];
+  if (!confirm(t("confirmDeleteDance", { name: item.name }))) return;
+  try {
+    const next = S.dj.filter(x => x !== item);
+    await api("/api/admin/dj", { method: "PUT", body: { items: next } });
+    if (item.audioFile) await api("/api/admin/dj/audio/" + encodeURIComponent(item.audioFile), { method: "DELETE" }).catch(() => {});
+    S.dj = next; track = -1; renderDJ();
+  } catch (err) { toast(t("failed") + ": " + err.message, "bad"); }
+};
+$("addDance").onclick = async () => {
+  const name = $("danceName").value.trim(), animationId = $("animationId").value.trim(), file = $("danceAudio").files[0], audioUrl = $("danceAudioUrl").value.trim();
+  if (!name || !animationId || (!file && !/^https:\/\//i.test(audioUrl))) return toast(t("needDance"), "bad");
+  $("addDance").disabled = true;
+  try {
+    let audioFile = "", audioName = "";
+    if (file) { const up = await api("/api/admin/dj/upload", { method: "POST", body: file, raw: true, contentType: file.type || "application/octet-stream" }); audioFile = up.filename; audioName = file.name; }
+    const next = [...S.dj, { id: crypto.randomUUID(), name, animationId, audioName, audioFile, audioUrl, startSeconds: +$("startSeconds").value || 0, endSeconds: +$("endSeconds").value || 0 }];
+    await api("/api/admin/dj", { method: "PUT", body: { items: next } });
+    ["danceName", "animationId", "danceAudio", "danceAudioUrl"].forEach(id => $(id).value = "");
+    toast(t("saved"), "ok"); await loadDJ();
+  } catch (e) { toast(t("failed") + ": " + e.message, "bad"); }
+  finally { $("addDance").disabled = false; }
+};
+$("animPlay").onclick = () => cmd("dj.play", { animationId: $("robloxAnim").value.trim() });
+$("animStop").onclick = () => cmd("dj.stop");
+document.querySelectorAll("[data-group]").forEach(r => r.onchange = () => cmd("audio.groupVolume", { group: r.dataset.group, volume: r.value / 100 }));
+
+/* ---------- settings ---------- */
+async function loadDemo() {
+  S.demo = await api("/api/admin/config");
+  $("demoEnabled").checked = !!S.demo.enabled;
+  $("demoNames").value = (S.demo.names || []).join("\n");
+  $("focusedUser").value = S.demo.focusedUser || "";
+  $("ratingSummary").textContent = t("ratingCount", { n: Object.keys(S.demo.ratings || {}).length });
+  renderChars();
+}
+$("saveDemo").onclick = async () => {
+  const names = $("demoNames").value.split(/[\n,]+/).map(x => x.trim()).filter(Boolean), focused = $("focusedUser").value.trim();
+  if (!names.length || names.some(x => !NAME_RE.test(x)) || (focused && !NAME_RE.test(focused))) return toast(t("badName"), "bad");
+  try { const d = await api("/api/admin/config", { method: "PUT", body: { enabled: $("demoEnabled").checked, names, ratings: S.demo.ratings || {}, focusedUser: focused || null } }); S.demo = d.config; toast(t("saved"), "ok"); renderChars(); }
+  catch (e) { toast(t("failed") + ": " + e.message, "bad"); }
+};
+$("saveRating").onclick = async () => {
+  const target = $("ratingTarget").value.trim(), raw = $("ratingPercent").value;
+  if (!NAME_RE.test(target)) return toast(t("badName"), "bad");
+  try { const d = await api("/api/admin/demo/spotlight", { method: "PUT", body: { ratingTarget: target, ratingPercent: raw === "" ? null : +raw } }); S.demo.ratings = d.ratings || {}; $("ratingSummary").textContent = t("ratingCount", { n: Object.keys(S.demo.ratings).length }); toast(t("saved"), "ok"); }
+  catch (e) { toast(t("failed") + ": " + e.message, "bad"); }
+};
+$("saveAdmission").onclick = () => cmd("admission.config", { batchSize: +$("batchSize").value, waitSeconds: +$("waitSeconds").value });
+$("pauseBtn").onclick = () => cmd("admission.config", { paused: true });
+$("resumeBtn").onclick = () => cmd("admission.config", { paused: false });
+
+const SCENE = ["tBrightness", "tRange", "tAngle", "tWidth", "tDuration", "sBrightness", "sRange", "djVolume", "djFade", "batchSize", "waitSeconds"];
+const DEFAULTS = Object.fromEntries(SCENE.map(id => [id, $(id).value]));
+function applyValues(v) { SCENE.forEach(id => { if (v[id] !== undefined) $(id).value = v[id]; }); syncOutputs(); }
+function renderProfiles() {
+  const p = store.get("rxdz-profiles", {});
+  $("profileList").innerHTML = Object.keys(p).map(n => `<div class="item"><div><b>${esc(n)}</b></div><button class="btn small" data-load="${esc(n)}">${t("restore")}</button><button class="btn small danger" data-drop="${esc(n)}">${t("del")}</button></div>`).join("");
+}
+$("profileForm").onsubmit = (e) => {
+  e.preventDefault();
+  const n = $("profileName").value.trim(); if (!n) return;
+  const p = store.get("rxdz-profiles", {}); p[n] = Object.fromEntries(SCENE.map(id => [id, $(id).value]));
+  store.set("rxdz-profiles", p); $("profileName").value = ""; renderProfiles(); toast(t("saved"), "ok");
+};
+$("profileList").onclick = (e) => {
+  const p = store.get("rxdz-profiles", {}), l = e.target.closest("[data-load]"), d = e.target.closest("[data-drop]");
+  if (l) { applyValues(p[l.dataset.load]); toast(t("restored"), "ok"); }
+  if (d) { delete p[d.dataset.drop]; store.set("rxdz-profiles", p); renderProfiles(); }
+};
+$("resetPrefs").onclick = () => { applyValues(DEFAULTS); toast(t("restored"), "ok"); };
+
+function syncOutputs() {
+  document.querySelectorAll(".sl").forEach(l => { const i = l.querySelector("input[type=range]"), o = l.querySelector("output"); if (i && o) o.textContent = i.value; });
+  const a = +$("tAngle").value, len = 30 + +$("tRange").value * 3.6, spread = Math.min(50, Math.tan(a * Math.PI / 360) * len / 2.2);
+  const c = $("cone");
+  c.style.width = len + "px";
+  c.style.opacity = 0.15 + $("tBrightness").value / 12;
+  c.style.clipPath = `polygon(0 46%, 100% ${50 - spread}%, 100% ${50 + spread}%, 0 54%)`;
+  c.style.filter = `blur(${$("tWidth").value / 1.5}px)`;
+}
+document.addEventListener("input", (e) => { if (e.target.type === "range") syncOutputs(); });
+
+/* ---------- navigation, modes, language, session ---------- */
+$("nav").onclick = (e) => {
+  const b = e.target.closest("[data-tab]"); if (!b) return;
+  document.querySelectorAll("#nav button").forEach(x => x.classList.toggle("on", x === b));
+  document.querySelectorAll("[data-panel]").forEach(p => p.classList.toggle("hidden", p.dataset.panel !== b.dataset.tab));
+};
+$("modeSeg").onclick = (e) => {
+  const b = e.target.closest("[data-mode]"); if (!b) return;
+  const enabled = b.dataset.mode === "manual";
+  if (enabled === !!S.game?.manual) return;
+  cmd("manual.set", { enabled, hideExisting: enabled && $("hideExisting").checked });
+};
+$("holdSwitch").onchange = async () => {
+  const s = $("holdSwitch"), want = s.checked;
+  s.disabled = true;
+  const ok = await cmd("hold.set", { enabled: want });
+  s.disabled = false; s.checked = ok ? want : !!S.game?.hold;
+};
+$("filters").onclick = (e) => { const b = e.target.closest("[data-filter]"); if (b) { filter = b.dataset.filter; renderChars(); } };
+$("charList").onclick = (e) => {
+  const b = e.target.closest("[data-act]"), card = e.target.closest("[data-key]");
+  if (!b || !card || b.disabled) return;
+  const c = characters().find(x => x.key === card.dataset.key);
+  if (c) charAction(c, b.dataset.act);
+};
+$("selectAll").onclick = () => { characters().filter(c => filter === "all" || c.state === filter).forEach(c => selected.add(c.key)); renderChars(); };
+$("selectNone").onclick = () => { selected.clear(); renderChars(); };
+$("addName").onsubmit = (e) => {
+  e.preventDefault();
+  const n = $("addNameInput").value.trim();
+  if (!NAME_RE.test(n)) return toast(t("badName"), "bad");
+  if (!customNames.some(x => x.toLowerCase() === n.toLowerCase())) customNames.push(n);
+  selected.add(n.toLowerCase()); $("addNameInput").value = ""; renderChars();
+};
+$("bulk").onclick = (e) => { const b = e.target.closest("[data-bulk]"); if (b) bulk(b.dataset.bulk); };
+document.querySelector('[data-panel="events"]').addEventListener("click", (e) => { const b = e.target.closest("[data-ev]"); if (b) EV[b.dataset.ev](); });
+$("cmdList").onclick = async (e) => {
+  const b = e.target.closest("[data-cancel]"); if (!b) return;
+  try { await api("/api/admin/roblox/commands/" + encodeURIComponent(b.dataset.cancel), { method: "DELETE" }); toast(t("cancelled"), "ok"); refresh(); }
+  catch (err) { toast(t("failed") + ": " + err.message, "bad"); }
+};
+$("refreshBtn").onclick = refresh;
+$("reconnectBtn").onclick = async () => { try { await api("/api/admin/tiktok/reconnect", { method: "POST", body: {} }); toast("TikTok ↻", "ok"); refresh(); } catch (e) { toast(e.message, "bad"); } };
+$("disconnectBtn").onclick = async () => { if (!confirm(t("confirmDisconnect"))) return; try { await api("/api/admin/tiktok/disconnect", { method: "POST", body: {} }); refresh(); } catch (e) { toast(e.message, "bad"); } };
+$("clearQueue").onclick = async () => { if (!confirm(t("confirmClear"))) return; try { await api("/api/admin/queue", { method: "DELETE" }); toast("✓", "ok"); refresh(); } catch (e) { toast(e.message, "bad"); } };
+
+function applyLang() {
+  document.documentElement.lang = lang;
+  document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
+  $("langBtn").textContent = lang === "ar" ? "EN" : "ع";
+  document.querySelectorAll("[data-t]").forEach(el => { if (el.id !== "trackName") el.textContent = t(el.dataset.t); });
+  document.querySelectorAll("[data-ph]").forEach(el => el.placeholder = t(el.dataset.ph));
+  renderChars(); renderMonitor(); renderChips(); renderDJ(); renderProfiles();
+}
+$("langBtn").onclick = () => { lang = lang === "ar" ? "en" : "ar"; store.set("rxdz-lang", lang); applyLang(); };
+
+function signedOut() {
+  token = ""; clearInterval(timer); timer = null;
+  $("app").classList.add("hidden"); $("loginView").classList.remove("hidden"); $("chips").innerHTML = "";
+}
+function signedIn() {
+  $("loginView").classList.add("hidden"); $("app").classList.remove("hidden");
+  refresh(); loadDJ().catch(() => {}); loadDemo().catch(() => {});
+  clearInterval(timer); timer = setInterval(refresh, 6000);
+}
+$("loginForm").onsubmit = async (e) => {
+  e.preventDefault(); $("loginError").textContent = "";
+  try {
+    const d = await api("/api/admin/login", { method: "POST", body: { password: $("password").value } });
+    token = d.token || ""; $("password").value = ""; signedIn();
+  } catch (err) { $("loginError").textContent = err.message === "invalid_password" ? t("wrongPassword") : err.status ? err.message : t("offline"); }
+};
+$("logoutBtn").onclick = async () => { try { await api("/api/admin/logout", { method: "POST" }); } catch {} player.pause(); signedOut(); };
+
+syncOutputs(); applyLang();
+api("/api/admin/me").then(d => d.authenticated ? signedIn() : signedOut()).catch(signedOut);

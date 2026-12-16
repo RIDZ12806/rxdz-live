@@ -70,7 +70,9 @@ export function validateRobloxCommand(body) {
     const paused = typeof p.paused === "boolean" ? p.paused : undefined;
     const batchSize = p.batchSize === undefined ? undefined : Number(p.batchSize);
     if (batchSize !== undefined && (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > 4)) return { ok: false, error: "batch_size_invalid" };
-    return { ok: true, value: { type, payload: { ...(paused === undefined ? {} : { paused }), ...(batchSize === undefined ? {} : { batchSize }) } } };
+    const waitSeconds = p.waitSeconds === undefined ? undefined : Number(p.waitSeconds);
+    if (waitSeconds !== undefined && (!Number.isFinite(waitSeconds) || waitSeconds < 2 || waitSeconds > 60)) return { ok: false, error: "wait_seconds_invalid" };
+    return { ok: true, value: { type, payload: { ...(paused === undefined ? {} : { paused }), ...(batchSize === undefined ? {} : { batchSize }), ...(waitSeconds === undefined ? {} : { waitSeconds }) } } };
   }
   if (type === "scanner.test") {
     const target = String(p.target || "none");
@@ -84,6 +86,43 @@ export function validateRobloxCommand(body) {
     const rating = Number(p.rating);
     if (!USERNAME.test(target) || !Number.isInteger(rating) || rating < 0 || rating > 100) return { ok: false, error: "character_rating_invalid" };
     return { ok: true, value: { type, payload: { target, rating } } };
+  }
+  if (type === "manual.set") {
+    if (typeof p.enabled !== "boolean") return { ok: false, error: "manual_state_required" };
+    return { ok: true, value: { type, payload: { enabled: p.enabled, hideExisting: p.hideExisting === true } } };
+  }
+  if (type === "manual.admit") {
+    const list = Array.isArray(p.usernames) ? p.usernames.map(String) : [];
+    if (list.length < 1 || list.length > 4 || list.some((u) => !USERNAME.test(u))) return { ok: false, error: "manual_usernames_invalid" };
+    if (new Set(list.map((u) => u.toLowerCase())).size !== list.length) return { ok: false, error: "manual_usernames_duplicate" };
+    return { ok: true, value: { type, payload: { usernames: list } } };
+  }
+  if (type === "hold.set") {
+    if (typeof p.enabled !== "boolean") return { ok: false, error: "hold_state_required" };
+    return { ok: true, value: { type, payload: { enabled: p.enabled } } };
+  }
+  if (type === "hold.action") {
+    const target = String(p.target || "");
+    const action = String(p.action || "");
+    if (target !== "all" && !USERNAME.test(target)) return { ok: false, error: "hold_target_invalid" };
+    if (!["release", "remove", "continue"].includes(action)) return { ok: false, error: "hold_action_invalid" };
+    return { ok: true, value: { type, payload: { target, action } } };
+  }
+  if (type === "character.remove") {
+    const target = String(p.target || "");
+    if (target.toLowerCase() === "all" || !USERNAME.test(target)) return { ok: false, error: "remove_target_invalid" };
+    return { ok: true, value: { type, payload: { target } } };
+  }
+  if (type === "torch.set") {
+    if (typeof p.enabled !== "boolean") return { ok: false, error: "torch_state_required" };
+    return { ok: true, value: { type, payload: {
+      enabled: p.enabled,
+      brightness: clamp(p.brightness, 0, 10, 4),
+      range: clamp(p.range, 8, 60, 45),
+      angle: clamp(p.angle, 10, 120, 38),
+      width: clamp(p.width, 0.5, 8, 3),
+      duration: clamp(p.duration, 0, 30, 0),
+    } } };
   }
   if (type === "profile.apply") {
     const profile = String(p.profile || "");
