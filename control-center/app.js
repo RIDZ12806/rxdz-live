@@ -33,5 +33,33 @@ $("addDanceBtn").addEventListener("click",async()=>{const name=$("danceName").va
 async function deleteDance(index){const item=djItems[index];if(!item||!confirm("حذف الرقصة «"+item.name+"» من المكتبة؟"))return;try{const next=djItems.filter((_,i)=>i!==index);await api("/api/admin/dj",{method:"PUT",body:{items:next}});if(item.audioFile)await api("/api/admin/dj/audio/"+encodeURIComponent(item.audioFile),{method:"DELETE"}).catch(()=>{});djItems=next;renderDJ();await loadStatus();notice("تم حذف الرقصة.");}catch(e){notice("تعذر حذف الرقصة: "+e.message,true)}}
 $("saveDemoBtn").addEventListener("click",async()=>{const names=$("demoNames").value.split(/[\n,]+/).map(x=>x.trim()).filter(Boolean);if(!names.length){notice("يجب إضافة اسم لاعب واحد على الأقل.",true);return}if(names.some(x=>!/^[A-Za-z0-9_]{3,20}$/.test(x))){notice("أسماء Demo يجب أن تكون من 3 إلى 20 حرفاً إنجليزياً أو رقماً أو _.",true);return}const focusedUser=$("focusedUser").value.trim();if(focusedUser&&!/^[A-Za-z0-9_]{3,20}$/.test(focusedUser)){notice("اسم اللاعب المميز غير صالح.",true);return}try{const d=await api("/api/admin/config",{method:"PUT",body:{enabled:$("demoEnabled").checked,names,ratings:demoConfig.ratings||{},focusedUser:focusedUser||null}});demoConfig=d.config;notice("تم حفظ إعدادات Demo على الخادم.");await loadStatus()}catch(e){notice("تعذر حفظ إعدادات Demo: "+e.message,true)}});
 $("saveRatingBtn").addEventListener("click",async()=>{const target=$("ratingTarget").value.trim(),raw=$("ratingPercent").value;if(!target||!/^[A-Za-z0-9_]{3,20}$/.test(target)){notice("أدخل اسم Roblox صالحاً.",true);return}if(raw!==""&&(!Number.isFinite(Number(raw))||Number(raw)<0||Number(raw)>100)){notice("التقييم يجب أن يكون بين 0 و100.",true);return}try{const d=await api("/api/admin/demo/spotlight",{method:"PUT",body:{ratingTarget:target,ratingPercent:raw===""?null:Number(raw)}});demoConfig.ratings=d.ratings||{};$("ratingSummary").textContent=Object.keys(demoConfig.ratings).length+" لاعب لديه تقييم محفوظ.";notice(raw===""?"تم حذف تقييم اللاعب.":"تم حفظ تقييم اللاعب.");}catch(e){notice("تعذر حفظ التقييم: "+e.message,true)}});
-$("tabButtons").addEventListener("click",e=>{const b=e.target.closest("[data-tab]");if(!b)return;document.querySelectorAll("[data-tab]").forEach(x=>x.classList.toggle("active",x===b));document.querySelectorAll("[data-panel]").forEach(x=>x.classList.toggle("hidden",x.dataset.panel!==b.dataset.tab));});
+function activateTab(tabName){
+  const buttons=[...document.querySelectorAll("#tabButtons button[data-tab]")];
+  const panels=[...document.querySelectorAll("#dashboardView [data-panel]")];
+  if(!buttons.some(button=>button.dataset.tab===tabName))return;
+  buttons.forEach(button=>{
+    const active=button.dataset.tab===tabName;
+    button.classList.toggle("active",active);
+    button.setAttribute("aria-selected",String(active));
+    button.setAttribute("tabindex",active?"0":"-1");
+  });
+  panels.forEach(panel=>{
+    const active=panel.dataset.panel===tabName;
+    panel.classList.toggle("hidden",!active);
+    panel.setAttribute("aria-hidden",String(!active));
+  });
+}
+document.querySelectorAll("#tabButtons button[data-tab]").forEach(button=>{
+  button.type="button";
+  button.addEventListener("click",event=>{
+    event.preventDefault();
+    activateTab(button.dataset.tab);
+  });
+  button.addEventListener("keydown",event=>{
+    if(event.key!=="Enter"&&event.key!==" ")return;
+    event.preventDefault();
+    activateTab(button.dataset.tab);
+  });
+});
+activateTab("overview");
 (async()=>{try{const d=await api("/api/admin/me");if(d.authenticated){dashboardView();await refreshAll();refreshTimer=setInterval(refreshAll,20000)}else loginView()}catch{loginView()}})();
