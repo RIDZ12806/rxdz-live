@@ -24,6 +24,15 @@ export function validateRobloxCommand(body) {
     return { ok: true, value: { type, payload: { animationId } } };
   }
   if (type === "dj.stop") return { ok: true, value: { type, payload: {} } };
+  if (type === "character.admit") {
+    const username = String(p.username || "");
+    if (!USERNAME.test(username)) return { ok: false, error: "admit_username_invalid" };
+    return { ok: true, value: { type, payload: { username } } };
+  }
+  if (type === "horror.set") {
+    if (typeof p.enabled !== "boolean") return { ok: false, error: "horror_state_required" };
+    return { ok: true, value: { type, payload: { enabled: p.enabled } } };
+  }
   if (type === "character.spotlight") {
     const target = String(p.target || "");
     if (target !== "all" && !USERNAME.test(target)) return { ok: false, error: "spotlight_target_invalid" };
