@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#080d18"><title>RXDZ LIVE CONTROL CENTER</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar"><a class="brand" href="#"><span class="brand-mark">RX</span><span><b>RXDZ LIVE</b><small>CONTROL CENTER</small></span></a><div class="top-actions"><span id="connection" class="pill muted">غير متصل</span><button id="logoutBtn" class="ghost hidden">تسجيل الخروج</button></div></header>
+    <main>
+      <section id="loginView" class="login-wrap">
+        <div class="login-card panel"><div class="eyebrow">SECURE ADMIN ACCESS</div><h1>مرحباً بعودتك</h1><p class="muted-text">سجّل الدخول للوصول إلى لوحة إدارة البث.</p>
+          <form id="loginForm"><label for="password">كلمة مرور الإدارة</label><input id="password" type="password" autocomplete="current-password" placeholder="أدخل كلمة المرور" required><button class="primary wide" type="submit">دخول آمن <span>↗</span></button></form>
+          <p id="loginError" class="error" role="alert"></p>
+        </div>
+      </section>
+      <section id="dashboardView" class="hidden">
+        <div class="welcome"><div><div class="eyebrow">LIVE OPERATIONS</div><h1>مركز التحكم</h1><p class="muted-text">مراقبة وإدارة RXDZ LIVE من مكان واحد.</p></div><button id="refreshBtn" class="secondary">↻ تحديث البيانات</button></div>
+        <div id="notice" class="notice hidden"></div>
+        <div class="stats">
+          <article class="stat panel"><span>حالة TikTok</span><strong id="tiktokState">—</strong><small id="tiktokUser">@—</small></article>
+          <article class="stat panel"><span>المشاهدون في الطابور</span><strong id="queueCount">—</strong><small>Queue</small></article>
+          <article class="stat panel"><span>مكتبة DJ</span><strong id="djCount">—</strong><small id="djState">متوقف</small></article>
+          <article class="stat panel"><span>وضع Demo</span><strong id="demoState">—</strong><small id="serverTime">—</small></article>
+        </div>
+        <div class="grid">
+          <section class="panel section"><div class="section-head"><div><div class="eyebrow">TIKTOK CONNECTION</div><h2>الاتصال بالبث</h2></div><span id="liveBadge" class="pill muted">—</span></div><p id="tiktokDetails" class="muted-text">بانتظار البيانات…</p><div class="actions"><button id="reconnectBtn" class="primary">إعادة الاتصال</button><button id="disconnectBtn" class="secondary">فصل الاتصال</button></div></section>
+          <section class="panel section"><div class="section-head"><div><div class="eyebrow">QUEUE MANAGEMENT</div><h2>قائمة الانتظار</h2></div><button id="queueBtn" class="ghost">تحديث</button></div><div id="queueList" class="list empty">لا توجد بيانات بعد.</div><button id="clearQueueBtn" class="danger-outline">مسح قائمة الانتظار</button></section>
+          <section class="panel section"><div class="section-head"><div><div class="eyebrow">DJ CONTROL</div><h2>مشغل DJ</h2></div><span id="djBadge" class="pill muted">—</span></div><select id="danceSelect"><option value="">اختر رقصة</option></select><div class="actions"><button id="playDjBtn" class="primary">تشغيل</button><button id="stopDjBtn" class="secondary">إيقاف</button></div><label class="range-label" for="volumeRange">مستوى الصوت <b id="volumeValue">85%</b></label><input id="volumeRange" type="range" min="0" max="100" value="85"><p class="hint">التحكم يرسل أوامر DJ إلى الخادم الحالي.</p></section>
+          <section class="panel section"><div class="section-head"><div><div class="eyebrow">RECENT ACTIVITY</div><h2>آخر الأحداث</h2></div><button id="eventsBtn" class="ghost">تحديث</button></div><div id="eventsList" class="list empty">لا توجد أحداث بعد.</div></section>
+        </div>
+        <footer>RXDZ LIVE CONTROL CENTER <span>•</span> Connected to Railway API</footer>
+      </section>
+    </main>
+  </div>
+  <script src="./app.js"></script>
+</body></html>
